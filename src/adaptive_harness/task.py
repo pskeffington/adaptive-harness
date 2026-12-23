@@ -15,6 +15,8 @@ class Task:
     task_id: str
     objective: str
     category: str = "general"
+    domain: str = "general"
+    criticality: str = "standard"
     instructions: tuple = ()
     constraints: tuple = ()
     context: tuple = ()

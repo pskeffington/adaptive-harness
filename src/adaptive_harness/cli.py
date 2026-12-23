@@ -1,120 +1,146 @@
 import argparse
 import json
+import os
 import signal
 import sys
 import threading
+from pathlib import Path
 
 from .api import HarnessApp, create_server
+from .aqc import import_task
 from .canonical import parse_strict
 from .config import load_config
+from .offline import run_offline
+from .openapi import document
 from .runtime import build_runtime
 from .task import Task
+from .telemetry import JsonLogger
 
 
-def _runtime(args, **kwargs):
-    return build_runtime(load_config(args.config), args.db, seed=args.seed, **kwargs)
+def _load(path):
+    return parse_strict(Path(path).read_text(encoding="utf-8"))
 
 
-def command_serve(args) -> int:
+def _runtime(args, **options):
+    return build_runtime(load_config(args.config), args.db, seed=args.seed, logger=JsonLogger(enabled=not args.quiet), **options)
+
+
+def _print(value) -> None:
+    print(json.dumps(value, indent=2, ensure_ascii=False))
+
+
+def serve(args) -> int:
+    runtime = _runtime(args, background=True)
+    try:
+        runtime.start_scheduler()
+        settings = runtime.config.api
+        server = create_server(HarnessApp(runtime), args.host or settings["host"], settings["port"] if args.port is None else args.port)
+        for name in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(name, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start())
+        host, port = server.server_address[:2]
+        runtime.logger.log("listening", detail=f"http://{host}:{port}")
+        try:
+            server.serve_forever(poll_interval=0.2)
+        finally:
+            server.server_close()
+    finally:
+        runtime.close()
+    return 0
+
+
+def run(args) -> int:
+    if args.aqc_task:
+        authorization = {"reference": args.authorization, "package_sha256": args.authorized_sha256}
+        task = import_task(_load(args.input), args.aqc_task, authorization, _load(args.inputs) if args.inputs else None, args.domain, args.criticality)
+    else:
+        task = Task.from_dict(_load(args.input))
     runtime = _runtime(args)
-    app = HarnessApp(runtime)
-    server = create_server(app, args.host or runtime.config.api["host"], args.port if args.port is not None else runtime.config.api["port"])
-    stop = threading.Event()
-
-    def shutdown(*_):
-        if not stop.is_set():
-            stop.set()
-            threading.Thread(target=server.shutdown, daemon=True).start()
-
-    signal.signal(signal.SIGTERM, shutdown)
-    signal.signal(signal.SIGINT, shutdown)
-    host, port = server.server_address[:2]
-    runtime.logger.log("listening", detail=f"http://{host}:{port}")
     try:
-        server.serve_forever(poll_interval=0.5)
-    finally:
-        server.server_close()
-        runtime.close()
-    return 0
-
-
-def command_run(args) -> int:
-    runtime = _runtime(args, background_learning=False, synchronous_learning=True)
-    try:
-        with open(args.task, encoding="utf-8") as handle:
-            task = Task.from_dict(parse_strict(handle.read()))
-        print(json.dumps(runtime.engine.execute(task).to_dict(), indent=2))
+        result = runtime.engine.execute(task)
+        runtime.controller.step()
+        _print(result.to_dict())
+        return 0 if result.status == "succeeded" else 1
     finally:
         runtime.close()
-    return 0
 
 
-def command_learn(args) -> int:
-    runtime = _runtime(args, background_learning=False)
+def offline(args) -> int:
+    runtime = _runtime(args, connect_tools=False)
     try:
-        print(json.dumps(runtime.learner.step(), indent=2, default=str))
+        with open(args.tasks, encoding="utf-8") as handle:
+            _print(run_offline(runtime, (Task.from_dict(parse_strict(line)) for line in handle if line.strip()), args.labels_only).to_dict())
+        return 0
     finally:
         runtime.close()
-    return 0
 
 
-def command_rollback(args) -> int:
-    runtime = _runtime(args, background_learning=False, start_mcp=False)
-    try:
-        print(json.dumps({"restored_version": runtime.registry.rollback(args.reason, {"source": "cli"})}))
-    finally:
-        runtime.close()
-    return 0
+def _with_controller(action):
+    def command(args) -> int:
+        runtime = _runtime(args, connect_tools=False)
+        try:
+            _print(action(runtime, args))
+            return 0
+        finally:
+            runtime.close()
+
+    return command
 
 
-def command_verify_chain(args) -> int:
-    runtime = _runtime(args, background_learning=False, start_mcp=False)
+def verify_chain(args) -> int:
+    runtime = _runtime(args, connect_tools=False)
     try:
         result = runtime.store.verify_chain()
-        print(json.dumps(result))
+        _print(result)
         return 0 if result["valid"] else 3
     finally:
         runtime.close()
 
 
-def command_demo(args) -> int:
-    runtime = _runtime(args, background_learning=False, synchronous_learning=True, start_mcp=False)
+def demo(args) -> int:
+    runtime = _runtime(args, connect_tools=False)
     try:
-        passed = 0
+        report = run_offline(runtime, (runtime.world.generate(10_000_000 + index) for index in range(args.offline)))
+        succeeded = 0
         for index in range(args.tasks):
-            result = runtime.engine.execute(runtime.world.generate(index))
-            passed += result.status == "succeeded"
-        print(json.dumps({"tasks": args.tasks, "succeeded": passed, "active_policy": runtime.registry.active().version,
-                          "chain": runtime.store.verify_chain()["valid"]}))
+            succeeded += runtime.engine.execute(runtime.world.generate(index)).status == "succeeded"
+            if len(runtime.controller.inbox) >= runtime.config.learning["interval_experiences"]:
+                runtime.controller.step()
+        state = runtime.controller.describe()
+        _print({"synthetic": True, "tasks": args.tasks, "succeeded": succeeded, "offline": report.to_dict(), "active": state["active"], "candidate": state["candidate"],
+                "events": [{key: item[key] for key in ("version", "event")} for item in reversed(runtime.store.policy_events(20))], "chain": runtime.store.verify_chain()})
+        return 0
     finally:
         runtime.close()
-    return 0
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="adaptive_harness")
-    parser.add_argument("--config", default="config/simulation.json")
-    parser.add_argument("--db", default="data/harness.sqlite")
+    parser.add_argument("--config", default=os.environ.get("AH_CONFIG", "config/simulation.json"))
+    parser.add_argument("--db", default=os.environ.get("AH_DB", "data/harness.sqlite"))
     parser.add_argument("--seed", type=int, default=0)
-    sub = parser.add_subparsers(dest="command", required=True)
-    serve = sub.add_parser("serve")
-    serve.add_argument("--host")
-    serve.add_argument("--port", type=int)
-    serve.set_defaults(handler=command_serve)
-    run = sub.add_parser("run")
-    run.add_argument("--task", required=True)
-    run.set_defaults(handler=command_run)
-    sub.add_parser("learn").set_defaults(handler=command_learn)
-    rollback = sub.add_parser("rollback")
-    rollback.add_argument("--reason", default="operator_request")
-    rollback.set_defaults(handler=command_rollback)
-    sub.add_parser("verify-chain").set_defaults(handler=command_verify_chain)
-    demo = sub.add_parser("demo")
-    demo.add_argument("--tasks", type=int, default=500)
-    demo.set_defaults(handler=command_demo)
+    parser.add_argument("--quiet", action="store_true")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def add(name, handler, *arguments):
+        command = commands.add_parser(name)
+        for flags, options in arguments:
+            command.add_argument(*flags, **options)
+        command.set_defaults(handler=handler)
+
+    add("serve", serve, (("--host",), {}), (("--port",), {"type": int}))
+    add("run", run, (("input",), {}), (("--aqc-task",), {}), (("--authorization",), {"default": ""}), (("--authorized-sha256",), {"default": ""}), (("--inputs",), {}),
+        (("--domain",), {"default": "general"}), (("--criticality",), {"default": "standard"}))
+    add("offline", offline, (("tasks",), {}), (("--labels-only",), {"action": "store_true"}))
+    add("status", _with_controller(lambda runtime, args: {**runtime.controller.describe(), "history": runtime.store.policy_history(20), "events": runtime.store.policy_events(20)}))
+    add("step", _with_controller(lambda runtime, args: runtime.controller.step()))
+    add("examine", _with_controller(lambda runtime, args: runtime.controller.request_examination(args.reason)), (("--reason",), {"required": True}))
+    add("fallback", _with_controller(lambda runtime, args: runtime.controller.operator_fallback(args.reason)), (("--reason",), {"required": True}))
+    add("verify-chain", verify_chain)
+    add("demo", demo, (("--tasks",), {"type": int, "default": 2000}), (("--offline",), {"type": int, "default": 400}))
+    add("openapi", lambda args: _print(document()) or 0)
     args = parser.parse_args(argv)
     try:
         return args.handler(args)
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, RuntimeError) as error:
         print(json.dumps({"error": type(error).__name__, "message": str(error)[:500]}), file=sys.stderr)
         return 2

@@ -1,27 +1,25 @@
-import math
-
-PRIOR_MEAN = 0.5
+PRIOR_STRENGTH = 20.0
+PRIOR_SUCCESS = 0.8
+RANK_DISCOUNT = 0.05
 
 
 class RecoveryMemory:
     def __init__(self, store, config):
         self.store = store
         self.rank = {arm_id: index for index, arm_id in enumerate(config.recovery["prior_order"])}
-        self.exploration = config.recovery["exploration"]
 
     def first(self, candidates):
         return min(candidates, key=self.rank.__getitem__)
 
     def choose(self, error_class: str, candidates):
         stats = self.store.recovery_stats(error_class)
-        horizon = math.log1p(sum(pulls for pulls, _ in stats.values()))
 
-        def index(arm_id):
-            pulls, reward_sum = stats.get(arm_id, (0, 0.0))
-            mean = (PRIOR_MEAN + reward_sum) / (1 + pulls)
-            return mean + self.exploration * math.sqrt(horizon / (1 + pulls)), -self.rank[arm_id]
+        def expected(arm_id):
+            successes, failures = stats.get(arm_id, (0, 0))
+            prior = PRIOR_SUCCESS - RANK_DISCOUNT * self.rank[arm_id]
+            return (PRIOR_STRENGTH * prior + successes) / (PRIOR_STRENGTH + successes + failures), -self.rank[arm_id]
 
-        return max(candidates, key=index)
+        return max(candidates, key=expected)
 
 
 def lesson_text(message: str) -> str:

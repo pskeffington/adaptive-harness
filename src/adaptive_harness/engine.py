@@ -2,7 +2,7 @@ import random
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .adapters import CircuitBreaker, InferenceError, InferenceRequest
 from .canonical import sha256_hex
@@ -10,11 +10,12 @@ from .compiler import MAX_LESSONS, compile_prompt
 from .features import FEATURE_VERSION, featurize
 from .linalg import sparse
 from .memory import RecoveryMemory, lesson_text
-from .policy import Decision, utc_now
+from .policy import utc_now
 from .reward import Objective
 from .sandbox import EvaluationTimeout
 from .schema import SchemaError
 from .tools import ToolSelection, ToolUnavailable
+from .text import stable_seed
 from .verify import is_pass, normalize_output, signal_of
 
 ENDPOINT_FAILURES = frozenset({"timeout", "connection", "http_5xx", "rate_limited", "invalid_response", "tls_verification"})
@@ -40,14 +41,32 @@ class Attempt:
     prompt: object
     tools: tuple
     external_s: float
+    reused: bool = False
+
+    @property
+    def tokens(self) -> int:
+        return 0 if self.reused else self.metrics["tokens_in"] + self.metrics["tokens_out"]
+
+    @property
+    def cost_usd(self) -> float:
+        return 0.0 if self.reused else self.metrics["cost_usd"]
 
     def record(self) -> dict:
         return {
             "arm_id": self.arm.arm_id, "model": self.arm.model, "template": self.arm.template, "compression": self.arm.compression,
-            "trigger": self.trigger, "passed": self.passed, "score": self.score, "error_class": self.error_class,
+            "trigger": self.trigger, "reused": self.reused, "passed": self.passed, "score": self.score, "error_class": self.error_class,
             "metrics": self.metrics, "usage_basis": self.usage_basis, "context": self.prompt.context_stats, "tools": list(self.tools),
             "prompt_sha256": self.prompt.sha256, "output_sha256": sha256_hex(self.output) if self.output else None,
         }
+
+
+@dataclass(frozen=True)
+class Decision:
+    arm_id: str
+    propensity: float
+    purpose: str
+    stage: str = "production"
+    balance: float | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +76,7 @@ class ExecutionResult:
     output: str
     record: dict
     record_sha256: str
+    shadow_arms: tuple = ()
 
     def to_dict(self) -> dict:
         record = self.record
@@ -64,6 +84,7 @@ class ExecutionResult:
             "task_id": self.task_id,
             "status": self.status,
             "output": self.output,
+            "workload_class": record["workload_class"],
             "quality_signal": record["quality_signal"],
             "quality": record["quality"],
             "reward": record["reward"],
@@ -71,17 +92,57 @@ class ExecutionResult:
             "metrics": record["metrics"],
             "provenance": {
                 "experience_id": record["experience_id"],
+                "group_id": record["group_id"],
                 "record_sha256": self.record_sha256,
                 "created_at": record["created_at"],
+                "stage": record["stage"],
+                "purpose": record["purpose"],
                 "policy_version": record["policy_version"],
-                "secondary_version": record["secondary_version"],
+                "candidate_version": record["candidate_version"],
                 "arm_id": record["arm_id"],
                 "arm_sha256": record["arm_sha256"],
                 "propensity": record["propensity"],
                 "feature_version": record["feature_version"],
+                "shadow_arms": list(self.shadow_arms),
                 "attempts": record["trajectory"],
             },
         }
+
+
+class QualityLedger:
+    def __init__(self, classes, cap_tasks: int, balances: dict):
+        self.margins = classes.margins
+        self.cap_tasks = cap_tasks
+        self.balances = {name: balances.get(name, 0.0) for name in self.margins}
+        self.lock = threading.Lock()
+
+    def accrue(self, name: str) -> None:
+        margin = self.margins[name]
+        self.balances[name] = min(self.cap_tasks * margin, self.balances[name] + margin)
+
+    def spend(self, name: str, amount: float) -> bool:
+        if amount > self.balances[name] + 1e-12:
+            return False
+        self.balances[name] -= amount
+        return True
+
+
+class ShadowBudget:
+    def __init__(self, capacity: int, accrual: float):
+        self.capacity = float(capacity)
+        self.accrual = accrual
+        self.available = float(capacity)
+        self.spent = 0
+        self.lock = threading.Lock()
+
+    def earn(self, tokens: int) -> None:
+        with self.lock:
+            self.available = min(self.capacity, self.available + self.accrual * tokens)
+
+    def spend(self, tokens: int) -> None:
+        with self.lock:
+            self.available -= tokens
+            self.spent += tokens
 
 
 def _combine(metrics) -> dict:
@@ -97,30 +158,26 @@ def _combine(metrics) -> dict:
 
 
 class Engine:
-    def __init__(self, config, store, registry, learner, adapters, evaluator, metrics, logger, broker=None, worker=None, seed: int = 0,
-                 static_arm=None, id_factory=None, now=utc_now, clock=time.perf_counter, breaker_clock=time.monotonic):
-        self.config = config
-        self.store = store
-        self.registry = registry
-        self.learner = learner
-        self.adapters = adapters
-        self.evaluator = evaluator
-        self.metrics = metrics
-        self.logger = logger
-        self.broker = broker
-        self.worker = worker
-        self.static_arm = static_arm
+    def __init__(self, config, store, registry, controller, classes, adapters, evaluator, metrics, logger, broker=None, worker=None, seed: int = 0,
+                 static_arm=None, id_factory=None, now=utc_now, clock=time.perf_counter, wall_clock=time.time, breaker_clock=time.monotonic):
+        self.config, self.store, self.registry, self.controller = config, store, registry, controller
+        self.classes, self.adapters, self.evaluator = classes, adapters, evaluator
+        self.metrics, self.logger, self.broker, self.worker = metrics, logger, broker, worker
+        self.seed, self.static_arm = seed, static_arm
         self.id_factory = id_factory or (lambda: uuid.uuid4().hex)
-        self.now = now
-        self.clock = clock
+        self.now, self.clock, self.wall_clock = now, clock, wall_clock
         self.objective = Objective.from_config(config)
         self.recovery = RecoveryMemory(store, config)
         self.max_retries = config.recovery["max_retries"]
         self.breakers = {name: CircuitBreaker(clock=breaker_clock) for name in config.models}
         self.inflight = {name: 0 for name in config.models}
         self.capacity = threading.Condition()
-        self.rng = random.Random(seed)
-        self.rng_lock = threading.Lock()
+        self.ledger = QualityLedger(classes, config.quality["ledger_cap_tasks"], store.balances())
+        self.shadow_budget = ShadowBudget(config.stages["shadow"]["token_capacity"], config.stages["shadow"]["token_accrual"])
+        self.ordinal = store.live_ordinal()
+        self.ordinal_lock = threading.Lock()
+        self.dispatch = lambda function, tokens: function()
+        self.review_sink = None
 
     def _saturated(self, name: str) -> bool:
         limit = self.config.models[name].max_concurrency
@@ -133,12 +190,56 @@ class Engine:
         free = [arm for arm in healthy if not self._saturated(arm.model)]
         return [arm.arm_id for arm in (free or healthy or capable)]
 
-    def _decide(self, view, sx, eligible) -> Decision:
+    def _decide(self, plan, workload_class, sx, eligible, rng) -> tuple:
         if self.static_arm is not None:
-            arm_id = self.static_arm if self.static_arm in eligible else self.recovery.first(eligible)
-            return Decision(arm_id, 1.0, False)
-        with self.rng_lock:
-            return view.decide(sx, eligible, self.rng)
+            arm = self.static_arm if self.static_arm in eligible else self.recovery.first(eligible)
+            return Decision(arm, 1.0, "static"), arm
+        active, candidate, ledger = plan.view.active, plan.view.candidate, self.ledger
+        reference = active.reference_arm if active.reference_arm in eligible else self.recovery.first(eligible)
+        if self.classes.margins[workload_class] <= 0.0:
+            return Decision(reference, 1.0, "protected"), reference
+        with ledger.lock:
+            ledger.accrue(workload_class)
+            greedy, purpose = active.choose(sx, eligible) or reference, "policy"
+            loss = active.loss_bound(workload_class)
+            if active.kind == "contextual" and not ledger.spend(workload_class, loss):
+                greedy, purpose = reference, "budget"
+            probability = 1.0
+            if plan.canary_share > 0.0 and candidate is not None:
+                trial = candidate.choose(sx, eligible)
+                selected = rng.random() < plan.canary_share
+                probability = 1.0 if trial == greedy else 1.0 - plan.canary_share
+                if selected and ledger.spend(workload_class, max(0.0, candidate.loss_bound(workload_class) - loss)):
+                    chance = 1.0 if trial == greedy else plan.canary_share
+                    return Decision(trial, chance, "canary", "canary", ledger.balances[workload_class]), greedy
+            elif plan.exploration_rate > 0.0 and len(eligible) > 1:
+                losses, others = plan.arm_loss.get(workload_class, {}), [arm for arm in eligible if arm != greedy]
+                balance, share = ledger.balances[workload_class], plan.exploration_rate / len(others)
+                affordable = [arm for arm in others if losses.get(arm, 1.0) <= balance]
+                probability = 1.0 - share * len(affordable)
+                slot = int(rng.random() / share)
+                if slot < len(affordable):
+                    ledger.spend(workload_class, losses.get(affordable[slot], 1.0))
+                    return Decision(affordable[slot], share, "exploration", "production", ledger.balances[workload_class]), greedy
+            return Decision(greedy, probability, purpose, "production", ledger.balances[workload_class]), greedy
+
+    def _shadow_plan(self, task, plan, workload_class, decision, greedy, sx, eligible, rng) -> tuple:
+        if self.static_arm is not None or (task.required_tools and not all(self.broker.repeatable(tool) for tool in self.broker.candidates(task.required_tools))):
+            return "none", []
+        mode, others = plan.shadow_mode, [arm for arm in eligible if arm != decision.arm_id]
+        if mode == "examine":
+            return mode, others
+        if self.classes.margins[workload_class] <= 0.0 or self.shadow_budget.available <= 0.0:
+            return "none", []
+        reference = plan.view.active.reference_arm
+        if mode == "canary":
+            return (mode, [reference] if reference in others else []) if decision.stage == "canary" else ("none", [])
+        if rng.random() >= plan.shadow_rate:
+            return "none", []
+        if mode == "learn":
+            return mode, others
+        wanted = {reference, greedy, plan.view.candidate.choose(sx, eligible)}
+        return mode, [arm for arm in others if arm in wanted]
 
     def _reserve(self, name: str, deadline) -> None:
         with self.capacity:
@@ -210,84 +311,113 @@ class Engine:
         basis = "estimated" if not usage or any(item.usage_basis == "estimated" for item in usage) else usage[0].usage_basis
         return Attempt(arm, trigger, error_class is None, score, message, error_class, output, metrics, basis, prompt, tuple(tools), external_s)
 
-    def _next_arm(self, attempt, eligible, tried):
+    def _next_arm(self, attempt, eligible, tried, protected):
         candidates = [arm_id for arm_id in eligible if arm_id not in tried and self.breakers[self.config.arms[arm_id].model].allow()]
         if attempt.error_class in ENDPOINT_FAILURES:
             candidates = [arm_id for arm_id in candidates if self.config.arms[arm_id].model != attempt.arm.model] or candidates
         if not candidates:
             return None
-        return self.recovery.first(candidates) if self.static_arm is not None else self.recovery.choose(attempt.error_class, candidates)
+        return self.recovery.first(candidates) if protected else self.recovery.choose(attempt.error_class, candidates)
 
-    def _run_attempts(self, task, first_arm, eligible, deadline) -> list:
-        attempts, arm_id, trigger = [], first_arm, None
+    def _run_attempts(self, task, first_arm, eligible, deadline, protected, memo) -> list:
+        attempts, arm_id, trigger, learning = [], first_arm, None, self.static_arm is None
         for index in range(1 + self.max_retries):
-            attempt = self._attempt(task, self.config.arms[arm_id], index, trigger, deadline)
+            known = memo.get(arm_id)
+            attempt = replace(known, trigger=trigger, reused=True) if known else self._attempt(task, self.config.arms[arm_id], index, trigger, deadline)
+            memo.setdefault(arm_id, attempt)
             attempts.append(attempt)
+            if index > 0 and learning and not attempt.reused:
+                self.store.add_recovery(trigger, arm_id, attempt.passed)
             if attempt.passed or attempt.error_class in ("verifier_error", "tool_budget_exceeded"):
                 break
             if any(not self.broker.repeatable(call["tool"]) for call in attempt.tools):
                 break
-            if attempt.error_class == "verification_failed" and self.static_arm is None:
+            if attempt.error_class == "verification_failed" and learning and not attempt.reused:
                 self.store.add_lesson(task.signature, lesson_text(attempt.message))
             if deadline is not None and time.monotonic() >= deadline:
                 break
-            arm_id = self._next_arm(attempt, eligible, [item.arm.arm_id for item in attempts])
+            arm_id = self._next_arm(attempt, eligible, [item.arm.arm_id for item in attempts], protected or not learning)
             if arm_id is None:
                 break
             trigger = attempt.error_class
         return attempts
 
+    def _record(self, task, workload_class, decision, attempts, eligible, features, view, group_id, plan_name, ordinal, signal=None, quality=None) -> tuple:
+        best = max(enumerate(attempts), key=lambda pair: (pair[1].passed, -1.0 if pair[1].score is None else pair[1].score, pair[0]))[1]
+        metrics = _combine([item.metrics for item in attempts])
+        if signal is None:
+            signal = "none" if best.error_class == "verifier_error" else signal_of(task.acceptance)
+            quality = (best.score or 0.0) if signal == "semantic" else None
+        record = {
+            "experience_id": self.id_factory(), "group_id": group_id, "created_at": self.now(), "created_ts": self.wall_clock(), "stage": decision.stage,
+            "purpose": decision.purpose, "plan": plan_name, "ordinal": ordinal, "task_id": task.task_id, "task_signature": task.signature, "workload_class": workload_class,
+            "policy_version": view.active.version, "candidate_version": view.candidate.version if view.candidate else None, "arm_id": attempts[0].arm.arm_id,
+            "arm_sha256": attempts[0].arm.sha256, "propensity": decision.propensity, "eligible": eligible, "features": features, "feature_version": FEATURE_VERSION,
+            "quality_signal": signal, "quality": quality, "passed": best.passed, "first_passed": attempts[0].passed if len(attempts) > 1 or signal != "semantic" else quality >= 1.0,
+            "error_class": best.error_class, "reward": None if quality is None else self.objective.reward(quality, metrics), "quality_balance": decision.balance,
+            "metrics": metrics, "trajectory": [item.record() for item in attempts],
+        }
+        seq, digest = self.store.append_experience(record)
+        if self.static_arm is None and self.controller.observe({**record, "seq": seq}) and self.worker is not None:
+            self.worker.notify()
+        if signal != "semantic" and self.review_sink is not None:
+            self.review_sink(record, task, best.output)
+        return record, digest, best
+
     def execute(self, task, deadline=None, load: float = 0.0) -> ExecutionResult:
-        started = self.clock()
+        started, plan = self.clock(), self.controller.plan
         eligible = self.eligible_arms(task)
         if not eligible:
             self.metrics.inc("ah_tasks_total", outcome="no_eligible_arm")
             raise NoEligibleArm(f"no configured arm satisfies the capabilities required by {task.task_id}")
-        view, features = self.registry.view(), featurize(task, load)
-        decision = self._decide(view, sparse(features), eligible)
+        with self.ordinal_lock:
+            self.ordinal += 1
+            ordinal = self.ordinal
+        features, workload_class = featurize(task, load), self.classes.classify(task)
+        sx, rng = sparse(features), random.Random(stable_seed(self.seed, "decision", ordinal))
+        decision, greedy = self._decide(plan, workload_class, sx, eligible, rng)
         self.metrics.observe("ah_decision_seconds", self.clock() - started)
+        protected, memo = self.classes.margins[workload_class] <= 0.0, {}
         try:
-            attempts = self._run_attempts(task, decision.arm_id, eligible, deadline)
+            attempts = self._run_attempts(task, decision.arm_id, eligible, deadline, protected, memo)
         except ToolUnavailable as error:
             self.metrics.inc("ah_tasks_total", outcome="tool_unavailable")
             raise NoEligibleArm(str(error)) from None
-        best = max(enumerate(attempts), key=lambda pair: (pair[1].passed, -1.0 if pair[1].score is None else pair[1].score, pair[0]))[1]
-        metrics, signal = _combine([item.metrics for item in attempts]), signal_of(task.acceptance)
-        quality = None
-        if signal == "semantic" and best.error_class != "verifier_error":
-            quality = best.score or 0.0
-        penalized = 1.0 - self.objective.penalty(metrics)
-        if self.static_arm is None:
-            for item in attempts[1:]:
-                self.store.add_recovery(item.trigger, item.arm.arm_id, penalized if item.passed else 0.0)
-        record = {
-            "experience_id": self.id_factory(),
-            "created_at": self.now(),
-            "task_id": task.task_id,
-            "task_signature": task.signature,
-            "policy_version": view.active.version,
-            "secondary_version": view.secondary.version if view.secondary else None,
-            "secondary_share": view.share,
-            "arm_id": decision.arm_id,
-            "arm_sha256": self.config.arms[decision.arm_id].sha256,
-            "propensity": decision.propensity,
-            "explored": decision.explored,
-            "eligible": eligible,
-            "features": features,
-            "feature_version": FEATURE_VERSION,
-            "quality_signal": "none" if best.error_class == "verifier_error" else signal,
-            "quality": quality,
-            "passed": best.passed,
-            "error_class": best.error_class,
-            "reward": None if quality is None else self.objective.reward(quality, metrics),
-            "metrics": metrics,
-            "trajectory": [item.record() for item in attempts],
-        }
-        seq, digest = self.store.append_experience(record)
-        if self.static_arm is None and self.learner.observe({**record, "seq": seq}) and self.worker is not None:
-            self.worker.notify()
+        group_id = self.id_factory()
+        plan_name, shadows = self._shadow_plan(task, plan, workload_class, decision, greedy, sx, eligible, rng)
+        record, digest, best = self._record(task, workload_class, decision, attempts, eligible, features, plan.view, group_id, plan_name, ordinal)
         self._report(record, attempts, self.clock() - started - sum(item.external_s for item in attempts))
-        return ExecutionResult(task.task_id, "succeeded" if best.passed else "failed", best.output, record, digest)
+        tokens = record["metrics"]["tokens_in"] + record["metrics"]["tokens_out"]
+        self.shadow_budget.earn(tokens)
+        if shadows:
+            context = (task, workload_class, shadows, eligible, features, plan.view, group_id, plan_name, ordinal, protected, memo)
+            self.dispatch(lambda: self._run_shadows(*context), tokens * len(shadows))
+        return ExecutionResult(task.task_id, "succeeded" if best.passed else "failed", best.output, record, digest, tuple(shadows))
+
+    def _run_shadows(self, task, workload_class, arms, eligible, features, view, group_id, plan_name, ordinal, protected, memo) -> None:
+        for arm in arms:
+            attempts = self._run_attempts(task, arm, eligible, None, protected, memo)
+            decision = Decision(arm, 1.0, plan_name, "shadow")
+            self._record(task, workload_class, decision, attempts, eligible, features, view, group_id, plan_name, ordinal)
+            tokens = sum(attempt.tokens for attempt in attempts)
+            self.shadow_budget.spend(tokens)
+            self.metrics.inc("ah_shadow_cost_usd_total", sum(attempt.cost_usd for attempt in attempts), plan=plan_name)
+            self.metrics.inc("ah_shadow_tokens_total", tokens, plan=plan_name)
+            self.metrics.inc("ah_shadow_runs_total", plan=plan_name)
+
+    def run_offline(self, task, labels_only: bool = False) -> tuple:
+        eligible, workload_class = self.eligible_arms(task), self.classes.classify(task)
+        served = replace(task, acceptance=None) if labels_only else task
+        features, group_id, memo = featurize(served), self.id_factory(), {}
+        protected = self.classes.margins[workload_class] <= 0.0
+        for arm in eligible:
+            attempts, signal, quality = self._run_attempts(served, arm, eligible, None, protected, memo), None, None
+            if labels_only:
+                quality = self.evaluator.verify(task.acceptance, attempts[-1].output)[0] if attempts[-1].passed else 0.0
+                signal = "semantic"
+            decision = Decision(arm, 1.0, "offline", "offline")
+            self._record(served, workload_class, decision, attempts, eligible, features, self.registry.view(), group_id, "offline", 0, signal, quality)
+        return len(eligible), sum(attempt.tokens for attempt in memo.values()), sum(attempt.cost_usd for attempt in memo.values())
 
     def _report(self, record, attempts, overhead_s) -> None:
         status, metrics = "succeeded" if record["passed"] else "failed", record["metrics"]
@@ -302,8 +432,7 @@ class Engine:
                 self.metrics.inc("ah_attempt_failures_total", error_class=item.error_class, model=item.arm.model)
         if len(attempts) > 1:
             self.metrics.inc("ah_recoveries_total", outcome=status)
-        if record["explored"]:
-            self.metrics.inc("ah_explorations_total")
+        self.metrics.inc("ah_deliveries_total", purpose=record["purpose"], workload_class=record["workload_class"])
         self.logger.log("task_completed", task_id=record["task_id"], arm_id=record["arm_id"], policy_version=record["policy_version"],
                         status=status, error_class=record["error_class"], latency_ms=metrics["latency_ms"],
                         tokens=metrics["tokens_in"] + metrics["tokens_out"], count=len(attempts))

@@ -13,10 +13,10 @@ class FeedbackRejected(Exception):
 
 
 class FeedbackService:
-    def __init__(self, config, store, learner, clock=time.monotonic):
+    def __init__(self, config, store, controller, clock=time.monotonic):
         self.policy = config.feedback
         self.store = store
-        self.learner = learner
+        self.controller = controller
         self.clock = clock
         self.recent = {source: collections.deque() for source in self.policy["sources"]}
         self.lock = threading.Lock()
@@ -49,4 +49,5 @@ class FeedbackService:
             previous = self.store.feedback(experience_id)
             if not self.store.add_feedback(experience_id, source, float(value)):
                 raise FeedbackRejected(409, "duplicate_feedback", "this source already rated the experience")
-            self.learner.revise(record, previous, previous + [(source, float(value))])
+            self.store.complete_review(experience_id)
+            self.controller.revise(record, previous, previous + [(source, float(value))])

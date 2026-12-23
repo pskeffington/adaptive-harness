@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .canonical import canonical_sha256, parse_strict
+from .classes import CRITICAL_DOMAINS
 from .schema import validate
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -60,18 +61,23 @@ class HarnessConfig:
     arms: dict
     default_arm: str
     objective: dict
-    learning: dict
+    quality: dict
     exploration: dict
-    rollout: dict
-    drift: dict
+    learning: dict
+    stages: dict
+    gates: dict
+    monitoring: dict
     feedback: dict
     recovery: dict
     scheduler: dict
-    storage: dict
     mcp: dict
     api: dict
     registry_sha256: str
     objective_sha256: str
+    quality_sha256: str
+
+
+SECTIONS = ("objective", "quality", "exploration", "learning", "stages", "gates", "monitoring", "feedback", "recovery", "scheduler", "mcp", "api")
 
 
 def _require(condition, message: str) -> None:
@@ -114,6 +120,16 @@ def _check_mcp(mcp: dict) -> None:
         _require(not unknown, f"capability {capability} references tools outside every allowlist: {sorted(unknown)}")
 
 
+def _check_quality(quality: dict) -> None:
+    classes = quality["classes"]
+    _require(quality["default_class"] in classes, "quality.default_class must name a configured class")
+    domains = [domain for spec in classes.values() for domain in spec["domains"]]
+    _require(len(set(domains)) == len(domains), "a domain may belong to only one quality class")
+    for domain in sorted(CRITICAL_DOMAINS):
+        margin = next((spec["margin"] for spec in classes.values() if domain in spec["domains"]), None)
+        _require(margin == 0.0, f"domain {domain} must belong to a quality class with zero permitted degradation")
+
+
 def load_config(source) -> HarnessConfig:
     raw = source if isinstance(source, dict) else parse_strict(Path(source).read_text(encoding="utf-8"))
     violations = validate(load_schema("harness-config"), raw)
@@ -123,34 +139,20 @@ def load_config(source) -> HarnessConfig:
     _require(len(set(ids)) == len(ids), "arm identifiers must be unique")
     arms = {spec["arm_id"]: _arm(spec, models) for spec in raw["arms"]}
     _require(raw["default_arm"] in arms, "default_arm must reference a configured arm")
-    objective, learning, exploration, rollout = raw["objective"], raw["learning"], raw["exploration"], raw["rollout"]
+    objective, stages = raw["objective"], raw["stages"]
     _require(sum(objective["weights"].values()) < 1.0, "objective weights must sum to less than 1")
     _require(set(objective["weights"]) <= set(objective["budgets"]), "every weighted metric requires a budget")
-    _require(exploration["cap"] <= exploration["cap_max"], "exploration.cap exceeds exploration.cap_max")
-    looks = rollout["looks"]
-    _require(all(a < b for a, b in zip(looks, looks[1:])), "rollout.looks must be strictly increasing")
-    _require(rollout["canary_max_tasks"] >= looks[-1], "rollout.canary_max_tasks must cover the final look")
-    _require(rollout["harm_min_samples"] <= rollout["probation_tasks"], "rollout.harm_min_samples exceeds probation_tasks")
-    _require(learning["replay_capacity"] <= raw["storage"]["max_experiences"], "storage.max_experiences must cover replay_capacity")
-    order = raw["recovery"]["prior_order"]
-    _require(sorted(order) == sorted(ids), "recovery.prior_order must list every arm exactly once")
+    _require(raw["exploration"]["start_rate"] <= raw["exploration"]["max_rate"], "exploration.start_rate exceeds exploration.max_rate")
+    looks = stages["shadow"]["looks"]
+    _require(all(a < b for a, b in zip(looks, looks[1:])), "stages.shadow.looks must be strictly increasing")
+    _require(looks[-1] <= raw["learning"]["replay_groups"], "learning.replay_groups must cover the final shadow look")
+    _require(raw["monitoring"]["examination_limit"] >= raw["monitoring"]["examination_tasks"], "monitoring.examination_limit is below examination_tasks")
+    _require(sorted(raw["recovery"]["prior_order"]) == sorted(ids), "recovery.prior_order must list every arm exactly once")
+    _check_quality(raw["quality"])
     _check_mcp(raw["mcp"])
     return HarnessConfig(
-        raw=raw,
-        models=models,
-        arms=arms,
-        default_arm=raw["default_arm"],
-        objective=objective,
-        learning=learning,
-        exploration=exploration,
-        rollout=rollout,
-        drift=raw["drift"],
-        feedback=raw["feedback"],
-        recovery=raw["recovery"],
-        scheduler=raw["scheduler"],
-        storage=raw["storage"],
-        mcp=raw["mcp"],
-        api=raw["api"],
+        raw=raw, models=models, arms=arms, default_arm=raw["default_arm"], **{name: raw[name] for name in SECTIONS},
         registry_sha256=canonical_sha256({"default_arm": raw["default_arm"], "arms": {name: arm.sha256 for name, arm in arms.items()}}),
         objective_sha256=canonical_sha256(objective),
+        quality_sha256=canonical_sha256(raw["quality"]["classes"]),
     )

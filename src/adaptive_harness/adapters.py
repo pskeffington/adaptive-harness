@@ -86,6 +86,14 @@ class OpenAICompatibleAdapter:
         self.clock = clock
         self.rng = random.Random(seed)
         self.local = threading.local()
+        self.connections = set()
+        self.lock = threading.Lock()
+
+    def close(self) -> None:
+        with self.lock:
+            connections, self.connections = self.connections, set()
+        for connection in connections:
+            connection.close()
 
     def _body(self, request) -> bytes:
         body = {
@@ -114,6 +122,8 @@ class OpenAICompatibleAdapter:
         if connection is not None:
             connection.close()
             self.local.connection = None
+            with self.lock:
+                self.connections.discard(connection)
 
     def _connect(self):
         connection = getattr(self.local, "connection", None)
@@ -126,6 +136,8 @@ class OpenAICompatibleAdapter:
         else:
             connection = http.client.HTTPSConnection(self.host, self.port, timeout=timeout, context=self.context)
         connection.connect()
+        with self.lock:
+            self.connections.add(connection)
         self.local.connection, self.local.opened_at = connection, self.clock()
         return connection, False
 

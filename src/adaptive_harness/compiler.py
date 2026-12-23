@@ -2,6 +2,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from .canonical import canonical_sha256
 from .text import approx_tokens, term_set
@@ -36,10 +37,11 @@ class CompiledPrompt:
     sha256: str
 
 
-def optimize_context(task, level: str):
+@lru_cache(maxsize=512)
+def optimize_context(objective: str, instructions: tuple, constraints: tuple, context: tuple, level: str):
     units, seen = [], set()
     original_tokens = duplicates = 0
-    for item_index, item in enumerate(task.context):
+    for item_index, item in enumerate(context):
         for sentence in SENTENCE_SPLIT.split(item.strip()):
             tokens = approx_tokens(sentence)
             original_tokens += tokens
@@ -54,7 +56,7 @@ def optimize_context(task, level: str):
     ratio = COMPRESSION_RATIO[level]
     keep = set(range(len(units)))
     if ratio is not None:
-        query = term_set(" ".join((task.objective,) + task.instructions + task.constraints))
+        query = term_set(" ".join((objective, *instructions, *constraints)))
         ranked = []
         for position, (_, sentence, tokens, protected) in enumerate(units):
             sentence_terms = term_set(sentence)
@@ -75,16 +77,16 @@ def optimize_context(task, level: str):
         "protected_units": sum(unit[3] for unit in units),
         "dropped_units": len(units) - len(keep),
     }
-    return [" ".join(sentences) for sentences in grouped.values()], stats
+    return tuple(" ".join(sentences) for sentences in grouped.values()), stats
 
 
 def compile_prompt(task, arm, lessons=()) -> CompiledPrompt:
-    context, stats = optimize_context(task, arm.compression)
+    context, stats = optimize_context(task.objective, task.instructions, task.constraints, task.context, arm.compression)
     record = {
         "objective": task.objective,
         "instructions": list(task.instructions),
         "constraints": list(task.constraints),
-        "context": context,
+        "context": list(context),
     }
     wrapped = not task.output_schema and arm.template != "direct"
     if task.output_schema:

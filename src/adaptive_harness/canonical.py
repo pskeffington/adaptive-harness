@@ -2,6 +2,7 @@ import hashlib
 import json
 import math
 from decimal import Decimal
+from json.encoder import encode_basestring
 
 MAX_SAFE_INTEGER = 2**53 - 1
 
@@ -11,6 +12,8 @@ def _format_float(value: float) -> str:
         raise ValueError("non-finite numbers are not representable")
     if value == 0:
         return "0"
+    if 1e-4 <= abs(value) < 1e16:
+        return str(int(value)) if value.is_integer() else repr(value)
     sign = "-" if value < 0 else ""
     _, digit_tuple, exponent = Decimal(repr(abs(value))).as_tuple()
     raw = "".join(map(str, digit_tuple))
@@ -33,7 +36,7 @@ def _format_float(value: float) -> str:
 
 def _string(value: str) -> str:
     value.encode("utf-8")
-    return json.dumps(value, ensure_ascii=False)
+    return encode_basestring(value)
 
 
 def _utf16_key(name: str) -> bytes:
@@ -56,12 +59,12 @@ def canonicalize(value) -> str:
     if isinstance(value, str):
         return _string(value)
     if isinstance(value, (list, tuple)):
-        return "[" + ",".join(canonicalize(item) for item in value) + "]"
+        return "[" + ",".join([canonicalize(item) for item in value]) + "]"
     if isinstance(value, dict):
         if not all(isinstance(key, str) for key in value):
             raise TypeError("object keys must be strings")
-        ordered = sorted(value, key=_utf16_key)
-        return "{" + ",".join(_string(key) + ":" + canonicalize(value[key]) for key in ordered) + "}"
+        ordered = sorted(value) if all(map(str.isascii, value)) else sorted(value, key=_utf16_key)
+        return "{" + ",".join([_string(key) + ":" + canonicalize(value[key]) for key in ordered]) + "}"
     raise TypeError(f"unsupported type {type(value).__name__}")
 
 
@@ -86,15 +89,24 @@ def _unique_pairs(pairs):
     return dict(pairs)
 
 
-def _depth(value, limit, level=0):
+def _check(value, limit, level=0):
     if level > limit:
         raise ValueError("maximum nesting depth exceeded")
     if isinstance(value, dict):
-        for item in value.values():
-            _depth(item, limit, level + 1)
+        for key, item in value.items():
+            _check(key, limit, level)
+            _check(item, limit, level + 1)
     elif isinstance(value, list):
         for item in value:
-            _depth(item, limit, level + 1)
+            _check(item, limit, level + 1)
+    elif isinstance(value, str):
+        if not value.isascii():
+            value.encode("utf-8")
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("number is outside the representable range")
+    elif isinstance(value, int) and abs(value) > MAX_SAFE_INTEGER:
+        raise ValueError("integer outside the IEEE-754 safe range")
 
 
 def parse_strict(text, max_depth: int = 64):
@@ -102,7 +114,7 @@ def parse_strict(text, max_depth: int = 64):
         text = text.decode("utf-8")
     try:
         value = json.loads(text, parse_constant=_reject_constant, object_pairs_hook=_unique_pairs)
-        _depth(value, max_depth)
+        _check(value, max_depth)
     except RecursionError:
         raise ValueError("maximum nesting depth exceeded") from None
     return value

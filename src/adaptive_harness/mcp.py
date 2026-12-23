@@ -50,6 +50,7 @@ class McpStdioClient:
         self.call_lock = threading.RLock()
         self.request_id = 0
         self.modern = False
+        self.disconnected = True
         self.protocol_version = None
         self.tools = {}
         self.excluded = {}
@@ -67,7 +68,7 @@ class McpStdioClient:
 
     def _spawn(self) -> None:
         self.close()
-        self.messages = queue.Queue(maxsize=1024)
+        self.messages, self.disconnected = queue.Queue(maxsize=1024), False
         self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=self.environment)
         threading.Thread(target=self._read, args=(self.process.stdout, self.messages), name=f"mcp-{self.name}", daemon=True).start()
 
@@ -94,6 +95,7 @@ class McpStdioClient:
             self.process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}, ensure_ascii=False).encode("utf-8") + b"\n")
             self.process.stdin.flush()
         except (OSError, ValueError):
+            self.disconnected = True
             raise McpError(CONNECTION_CLOSED) from None
 
     def _request(self, method: str, params: dict, timeout_s: float | None = None) -> dict:
@@ -114,6 +116,7 @@ class McpStdioClient:
                 self._send({"method": "notifications/cancelled", "params": {"requestId": request_id, "reason": "timeout"}})
                 raise McpError(f"{method} timed out") from None
             if message is None:
+                self.disconnected = True
                 raise McpError(CONNECTION_CLOSED)
             if "method" in message:
                 self._answer(message)
@@ -186,7 +189,7 @@ class McpStdioClient:
         if name not in self.allowed:
             raise McpError(f"tool {name[:64]} is not allowlisted")
         with self.call_lock:
-            if self.process is None or self.process.poll() is not None:
+            if self.disconnected or self.process is None or self.process.poll() is not None:
                 self.start()
             if name not in self.tools:
                 raise McpError(f"tool {name} is unavailable: {self.excluded.get(name, 'not offered by the server')}")

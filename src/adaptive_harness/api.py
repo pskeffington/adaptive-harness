@@ -1,235 +1,265 @@
-import collections
 import hmac
 import ipaddress
 import json
 import os
+import re
 import threading
 import time
 from concurrent.futures import TimeoutError as FutureTimeout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import __version__
-from .aqc import AqcImportError, task_from_aqc
+from .aqc import AqcImportError, import_task
 from .canonical import parse_strict
 from .config import load_schema
 from .engine import NoEligibleArm
-from .policy import PolicyRejected
-from .schema import validate
+from .feedback import FeedbackRejected
+from .openapi import OPEN, OPERATOR, ROUTES, document
+from .policy import PolicyConflict, PolicyRejected
 from .scheduler import DeadlineExceeded, Overloaded
+from .schema import validate
 from .task import Task, TaskValidationError
 from .text import approx_tokens
 
-TOKEN_ENV = "AH_API_TOKEN"
+CLIENT_TOKEN = "AH_API_TOKEN"
+OPERATOR_TOKEN = "AH_OPERATOR_TOKEN"
+LENGTH_RE = re.compile(r"[0-9]{1,12}\Z")
+EXPERIENCE_ROUTE = re.compile(r"/v1/experiences/([A-Za-z0-9]{1,64})\Z")
+REVIEW_PAGE = 50
+RESULT_GRACE_S = 1.0
 
 
 class ApiError(Exception):
-    def __init__(self, status, code, message, headers=None):
+    def __init__(self, status: int, code: str, message: str, headers=None, close: bool = False):
         super().__init__(message)
-        self.status, self.code, self.headers = status, code, headers or {}
+        self.status, self.code, self.headers, self.close = status, code, headers or {}, close
 
 
-class SourceRateLimiter:
-    def __init__(self, per_minute: int, clock=time.monotonic):
-        self.per_minute = per_minute
-        self.clock = clock
-        self.events = collections.defaultdict(collections.deque)
-        self.lock = threading.Lock()
-
-    def allow(self, source: str) -> bool:
-        with self.lock:
-            now = self.clock()
-            window = self.events[source]
-            while window and now - window[0] > 60.0:
-                window.popleft()
-            if len(window) >= self.per_minute:
-                return False
-            window.append(now)
-            return True
+def _matches(header: str, token: str) -> bool:
+    return bool(token) and hmac.compare_digest(header.encode("utf-8"), f"Bearer {token}".encode("utf-8"))
 
 
 class HarnessApp:
-    def __init__(self, runtime, token=None):
+    def __init__(self, runtime, client_token=None, operator_token=None):
         self.runtime = runtime
-        self.token = token if token is not None else os.environ.get(TOKEN_ENV, "")
-        self.limiter = SourceRateLimiter(runtime.config.feedback["rate_limit_per_source_per_min"])
-        self.feedback_lock = threading.Lock()
+        self.client_token = os.environ.get(CLIENT_TOKEN, "") if client_token is None else client_token
+        self.operator_token = os.environ.get(OPERATOR_TOKEN, "") if operator_token is None else operator_token
+        self.document = document()
 
-    def authorized(self, header: str) -> bool:
-        if not self.token:
-            return True
-        return hmac.compare_digest(header.encode("utf-8"), f"Bearer {self.token}".encode("utf-8"))
+    def authorize(self, access: str, header: str) -> None:
+        if access == OPEN:
+            return
+        operator = _matches(header, self.operator_token)
+        if access == OPERATOR:
+            if not self.operator_token:
+                raise ApiError(403, "operator_access_disabled", f"{OPERATOR_TOKEN} is not configured")
+            if not operator:
+                raise ApiError(401, "unauthorized", "operator credential required", {"WWW-Authenticate": "Bearer"})
+        elif self.client_token and not operator and not _matches(header, self.client_token):
+            raise ApiError(401, "unauthorized", "missing or invalid bearer token", {"WWW-Authenticate": "Bearer"})
+
+    def _checked(self, name: str, body: dict) -> dict:
+        violations = validate(load_schema(name), body)
+        if violations:
+            raise ApiError(422, "invalid_request", "; ".join(str(item) for item in violations[:5])[:1000])
+        return body
 
     def run_task(self, body: dict) -> dict:
-        errors = validate(load_schema("task-request"), body)
-        if errors:
-            raise ApiError(422, "invalid_request", "; ".join(errors[:5]))
+        self._checked("task-request", body)
         try:
             if "task" in body:
                 task = Task.from_dict(body["task"])
             else:
                 spec = body["aqc"]
-                task = task_from_aqc(spec["package"], spec["task_id"], spec.get("inputs"))
-        except (TaskValidationError, AqcImportError, KeyError, TypeError) as error:
-            raise ApiError(422, "invalid_task", str(error)[:500]) from None
+                task = import_task(spec["package"], spec["task_id"], spec["authorization"], spec.get("inputs"), spec.get("domain", "general"), spec.get("criticality", "standard"))
+        except (TaskValidationError, AqcImportError) as error:
+            raise ApiError(422, "invalid_task", str(error)[:1000]) from None
         timeout = float(body.get("timeout_s", self.runtime.config.scheduler["default_timeout_s"]))
         deadline = time.monotonic() + timeout
-        estimate = approx_tokens(task.objective) + sum(approx_tokens(c) for c in task.context)
+        estimate = approx_tokens(task.objective) + sum(approx_tokens(item) for item in (*task.instructions, *task.constraints, *task.context))
         try:
-            future = self.runtime.scheduler.submit(lambda: self.runtime.engine.execute(task, deadline), estimate, deadline)
+            future = self.runtime.scheduler.submit(lambda load: self.runtime.engine.execute(task, deadline, load), estimate, deadline)
         except Overloaded as error:
             raise ApiError(429, "overloaded", str(error), {"Retry-After": "1"}) from None
         try:
-            return future.result(timeout=timeout + 1.0).to_dict()
-        except FutureTimeout:
-            raise ApiError(504, "deadline_exceeded", "task did not finish before its deadline") from None
-        except DeadlineExceeded as error:
-            raise ApiError(504, "deadline_exceeded", str(error)) from None
+            return future.result(timeout=timeout + RESULT_GRACE_S).to_dict()
+        except (FutureTimeout, DeadlineExceeded):
+            future.cancel()
+            raise ApiError(504, "deadline_exceeded", "the task did not finish before its deadline") from None
         except NoEligibleArm as error:
             raise ApiError(422, "no_eligible_arm", str(error)) from None
 
     def feedback(self, body: dict) -> dict:
-        errors = validate(load_schema("feedback-request"), body)
-        if errors:
-            raise ApiError(422, "invalid_request", "; ".join(errors[:5]))
-        if not self.limiter.allow(body["source"]):
-            raise ApiError(429, "rate_limited", "feedback rate limit reached for this source", {"Retry-After": "60"})
-        store = self.runtime.store
-        with self.feedback_lock:
-            record = store.experience(body["experience_id"])
-            if record is None:
-                raise ApiError(404, "not_found", "unknown experience")
-            previous = store.feedback_for([record["experience_id"]]).get(record["experience_id"], [])
-            if not store.add_feedback(record["experience_id"], body["source"], float(body["value"])):
-                raise ApiError(409, "duplicate_feedback", "this source already rated the experience")
-            current = previous + [float(body["value"])]
-            applied = self.runtime.learner.apply_feedback(record, previous, current)
-        return {"accepted": True, "applied_to_learner": applied}
+        self._checked("feedback-request", body)
+        try:
+            self.runtime.feedback.submit(body["experience_id"], body["source"], body["value"], body.get("source_token", ""))
+        except FeedbackRejected as error:
+            raise ApiError(error.status, error.code, str(error), {"Retry-After": "60"} if error.status == 429 else None) from None
+        return {"accepted": True}
+
+    def experience(self, experience_id: str) -> dict:
+        record = self.runtime.store.experience(experience_id)
+        if record is None:
+            raise ApiError(404, "not_found", "unknown experience")
+        return record
 
     def policy(self) -> dict:
-        registry = self.runtime.registry
-        active = registry.active()
-        body = registry.body(active.version)
-        return {"active_version": active.version, "parent_version": body["parent_version"], "training": body["training"],
-                "history": self.runtime.store.policy_history(20), "events": self.runtime.store.policy_events(20)}
+        return {**self.runtime.controller.describe(), "history": self.runtime.store.policy_history(20), "events": self.runtime.store.policy_events(20)}
 
-    def rollback(self, body: dict) -> dict:
-        reason = str(body.get("reason", "operator_request"))[:200]
+    def submit_candidate(self, body: dict) -> dict:
+        self._checked("candidate-request", body)
         try:
-            restored = self.runtime.registry.rollback(reason, {"source": "api"})
+            return {"version": self.runtime.registry.submit(body["policy"], body["reason"]), "stage": "shadow"}
         except PolicyRejected as error:
-            raise ApiError(409, "rollback_unavailable", str(error)) from None
-        self.runtime.learner.rebuild()
-        return {"restored_version": restored}
+            raise ApiError(422, "policy_rejected", str(error)[:1000]) from None
+        except PolicyConflict as error:
+            raise ApiError(409, "candidate_in_progress", str(error)) from None
 
-    def learn(self) -> dict:
-        return self.runtime.learner.step()
+    def examine(self, body: dict) -> dict:
+        return self.runtime.controller.request_examination(self._checked("operator-request", body)["reason"])
 
-    def ready(self) -> dict:
-        checks = {"database": self.runtime.store.ping(), "policy": self.runtime.store.active_policy_version() is not None}
-        return {"status": "ready" if all(checks.values()) else "not_ready", "checks": checks, "migrations": self.runtime.store.migrations()}
+    def fall_back(self, body: dict) -> dict:
+        return self.runtime.controller.operator_fallback(self._checked("operator-request", body)["reason"])
+
+    def ready(self) -> tuple:
+        runtime = self.runtime
+        checks = {"storage": runtime.store.ping(), "policy": runtime.registry.view().active is not None, "controller": runtime.worker is None or runtime.worker.thread.is_alive(),
+                  "scheduler": runtime.scheduler is not None and not runtime.scheduler.stopping, "tools": all(client.process is not None for client in runtime.clients.values())}
+        return (200 if all(checks.values()) else 503), {"status": "ready" if all(checks.values()) else "not_ready", "checks": checks, "migrations": runtime.store.migrations()}
+
+    def dispatch(self, method: str, path: str, header: str, body):
+        target = EXPERIENCE_ROUTE.match(path)
+        route = ROUTES.get((method, "/v1/experiences/{experience_id}" if target else path))
+        if route is None:
+            known = any(known_path == path for _, known_path in ROUTES)
+            raise ApiError(405, "method_not_allowed", "method not allowed") if known else ApiError(404, "not_found", "unknown route")
+        _, access, request, success = route
+        self.authorize(access, header)
+        if request and body is None:
+            raise ApiError(400, "invalid_json", "a JSON object body is required")
+        if target:
+            return success, self.experience(target.group(1))
+        handlers = {
+            "/health": lambda: {"status": "ok", "service": "adaptive-harness", "version": __version__}, "/openapi.json": lambda: self.document,
+            "/metrics": lambda: self.runtime.metrics.render().encode("utf-8"), "/v1/tasks": lambda: self.run_task(body), "/v1/feedback": lambda: self.feedback(body),
+            "/v1/reviews": lambda: {"reviews": self.runtime.store.pending_reviews(REVIEW_PAGE)}, "/v1/policy": self.policy, "/v1/policy/candidates": lambda: self.submit_candidate(body),
+            "/v1/policy/examinations": lambda: self.examine(body), "/v1/policy/fallback": lambda: self.fall_back(body), "/v1/controller/step": self.runtime.controller.step,
+        }
+        return self.ready() if path == "/ready" else (success, handlers[path]())
 
 
 def make_handler(app: HarnessApp):
-    max_body = app.runtime.config.api["max_body_bytes"]
+    settings = app.runtime.config.api
 
     class Handler(BaseHTTPRequestHandler):
-        server_version = f"adaptive-harness/{__version__}"
+        server_version = "adaptive-harness"
+        sys_version = ""
         protocol_version = "HTTP/1.1"
+        timeout = settings["read_timeout_s"]
 
         def log_message(self, format, *args):
             return
 
-        def _send(self, status, payload, content_type="application/json", headers=None):
-            data = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        def _send(self, status, payload, headers=None):
+            raw = isinstance(payload, bytes)
+            data = payload if raw else json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
             self.send_response(status)
-            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Type", "text/plain; version=0.0.4" if raw else "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if self.close_connection:
+                self.send_header("Connection", "close")
             for key, value in (headers or {}).items():
                 self.send_header(key, value)
             self.end_headers()
             self.wfile.write(data)
 
-        def _fail(self, error: ApiError):
-            app.runtime.metrics.inc("ah_api_errors_total", code=error.code)
-            self._send(error.status, {"error": {"code": error.code, "message": str(error)}}, headers=error.headers)
-
-        def _body(self) -> dict:
-            length = self.headers.get("Content-Length")
-            if length is None:
-                raise ApiError(411, "length_required", "Content-Length is required")
+        def _read(self):
+            if self.headers.get("Transfer-Encoding") is not None:
+                raise ApiError(501, "unsupported_framing", "Transfer-Encoding is not supported; send Content-Length", close=True)
+            lengths = self.headers.get_all("Content-Length") or []
+            if len(set(lengths)) > 1 or (lengths and not LENGTH_RE.match(lengths[0])):
+                raise ApiError(400, "invalid_length", "Content-Length is ambiguous or malformed", close=True)
+            size = int(lengths[0]) if lengths else 0
+            if size > settings["max_body_bytes"]:
+                raise ApiError(413, "payload_too_large", f"request body exceeds {settings['max_body_bytes']} bytes", close=True)
             try:
-                size = int(length)
-            except ValueError:
-                raise ApiError(400, "invalid_length", "Content-Length must be an integer") from None
-            if size < 0 or size > max_body:
-                self.close_connection = True
-                raise ApiError(413, "payload_too_large", f"request body exceeds {max_body} bytes")
-            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+                data = self.rfile.read(size) if size else b""
+            except TimeoutError:
+                raise ApiError(408, "request_timeout", "the request body was not received in time", close=True) from None
+            if len(data) != size:
+                raise ApiError(400, "incomplete_body", "the connection ended before the full body arrived", close=True)
+            return data
+
+        def _decode(self, data):
+            if not data:
+                return None
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
                 raise ApiError(415, "unsupported_media_type", "Content-Type must be application/json")
             try:
-                body = parse_strict(self.rfile.read(size))
-            except (ValueError, UnicodeDecodeError):
-                raise ApiError(400, "invalid_json", "request body is not strict JSON") from None
+                body = parse_strict(data)
+            except ValueError:
+                raise ApiError(400, "invalid_json", "the request body is not strict JSON") from None
             if not isinstance(body, dict):
-                raise ApiError(400, "invalid_json", "request body must be an object")
+                raise ApiError(400, "invalid_json", "the request body must be a JSON object")
             return body
 
-        def _route(self, method):
+        def _handle(self):
             path = self.path.split("?", 1)[0]
-            if method == "GET" and path == "/health":
-                return 200, {"status": "ok", "service": "adaptive-harness", "version": __version__}
-            if method == "GET" and path == "/ready":
-                result = app.ready()
-                return (200 if result["status"] == "ready" else 503), result
-            if not app.authorized(self.headers.get("Authorization", "")):
-                raise ApiError(401, "unauthorized", "missing or invalid bearer token", {"WWW-Authenticate": "Bearer"})
-            routes = {
-                ("GET", "/metrics"): lambda: (200, app.runtime.metrics.render().encode("utf-8")),
-                ("GET", "/v1/policy"): lambda: (200, app.policy()),
-                ("POST", "/v1/tasks"): lambda: (200, app.run_task(self._body())),
-                ("POST", "/v1/feedback"): lambda: (202, app.feedback(self._body())),
-                ("POST", "/v1/policy/rollback"): lambda: (200, app.rollback(self._body())),
-                ("POST", "/v1/learn"): lambda: (200, app.learn()),
-            }
-            handler = routes.get((method, path))
-            if handler is None:
-                raise ApiError(404, "not_found", "unknown route")
-            return handler()
-
-        def _handle(self, method):
             try:
-                status, payload = self._route(method)
-                content_type = "text/plain; version=0.0.4" if isinstance(payload, bytes) else "application/json"
-                self._send(status, payload, content_type)
+                data = self._read()
+                route = ROUTES.get((self.command, path))
+                if route is not None:
+                    app.authorize(route[1], self.headers.get("Authorization", ""))
+                status, payload = app.dispatch(self.command, path, self.headers.get("Authorization", ""), self._decode(data))
+                app.runtime.metrics.inc("ah_api_requests_total", status=status)
+                self._send(status, payload)
             except ApiError as error:
-                self._fail(error)
+                self.close_connection = self.close_connection or error.close
+                app.runtime.metrics.inc("ah_api_requests_total", status=error.status)
+                self._send(error.status, {"error": {"code": error.code, "message": str(error)}}, error.headers)
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
             except Exception as error:
-                app.runtime.logger.log("api_error", path=self.path.split("?", 1)[0], reason=type(error).__name__)
-                self._fail(ApiError(500, "internal_error", "internal error"))
+                app.runtime.logger.log("api_error", path=path[:100], reason=type(error).__name__)
+                app.runtime.metrics.inc("ah_api_requests_total", status=500)
+                self._send(500, {"error": {"code": "internal_error", "message": "internal error"}})
 
-        def do_GET(self):
-            self._handle("GET")
-
-        def do_POST(self):
-            self._handle("POST")
+        do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = _handle
 
     return Handler
 
 
+class HarnessServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+
+    def __init__(self, address, handler, max_connections: int):
+        self.slots = threading.BoundedSemaphore(max_connections)
+        super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
 def is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
 
 
-def create_server(app: HarnessApp, host: str, port: int) -> ThreadingHTTPServer:
-    if not is_loopback(host) and not app.token:
-        raise RuntimeError(f"{TOKEN_ENV} must be set when binding a non-loopback address")
-    server = ThreadingHTTPServer((host, port), make_handler(app))
-    server.daemon_threads = True
-    return server
+def create_server(app: HarnessApp, host: str, port: int) -> HarnessServer:
+    if not is_loopback(host) and not app.client_token:
+        raise RuntimeError(f"{CLIENT_TOKEN} must be set when binding a non-loopback address")
+    return HarnessServer((host, port), make_handler(app), app.runtime.config.api["max_connections"])

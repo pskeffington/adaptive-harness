@@ -1,12 +1,15 @@
 import json
-import random
-import threading
 import time
 from dataclasses import dataclass
 
 from .canonical import parse_strict, sha256_hex
 from .mcp import McpError
 from .sandbox import EvaluationTimeout
+
+
+PRIOR_STRENGTH = 10.0
+PRIOR_SUCCESS = 0.9
+RANK_DISCOUNT = 0.05
 
 
 class ToolUnavailable(Exception):
@@ -20,23 +23,24 @@ class ToolSelection:
 
 
 class ToolBroker:
-    def __init__(self, config, clients, store, seed: int = 0, clock=time.perf_counter):
+    def __init__(self, config, clients, store, clock=time.perf_counter):
         self.capabilities = config.mcp["tool_capabilities"]
         self.limit = config.mcp["max_tool_calls"]
         self.clients = clients
         self.store = store
         self.clock = clock
-        self.rng = random.Random(seed)
-        self.lock = threading.Lock()
 
     def _owner(self, tool: str):
         return next((client for client in self.clients.values() if tool in client.tools), None)
 
-    def _sample(self, capability: str, candidates):
+    def _best(self, capability: str, candidates):
         stats = self.store.tool_stats(capability)
-        with self.lock:
-            draws = [self.rng.betavariate(1 + stats.get(tool, (0, 0))[0], 1 + stats.get(tool, (0, 0))[1]) for tool in candidates]
-        return candidates[draws.index(max(draws))]
+
+        def expected(index):
+            successes, failures = stats.get(candidates[index], (0, 0))
+            return (PRIOR_STRENGTH * (PRIOR_SUCCESS - RANK_DISCOUNT * index) + successes) / (PRIOR_STRENGTH + successes + failures), -index
+
+        return candidates[max(range(len(candidates)), key=expected)]
 
     def select(self, required) -> ToolSelection:
         chosen = {}
@@ -44,8 +48,11 @@ class ToolBroker:
             candidates = [tool for tool in self.capabilities.get(capability, ()) if self._owner(tool)]
             if not candidates:
                 raise ToolUnavailable(f"no connected MCP tool provides {capability}")
-            chosen[candidates[0] if len(candidates) == 1 else self._sample(capability, candidates)] = capability
+            chosen[self._best(capability, candidates)] = capability
         return ToolSelection(tuple(self._owner(tool).definition(tool) for tool in chosen), chosen)
+
+    def candidates(self, required) -> list:
+        return [tool for capability in required for tool in self.capabilities.get(capability, ()) if self._owner(tool)]
 
     def repeatable(self, tool: str) -> bool:
         owner = self._owner(tool)

@@ -1,76 +1,88 @@
-import copy
+import json
+from functools import lru_cache
 
 from .canonical import canonical_sha256
-from .task import Task
+from .config import SCHEMA_DIR
+from .schema import validate
+from .task import Task, TaskValidationError
 
-PACKAGE_SCHEMA = "aqc-execution-package/1.0.0"
-TASK_CONTRACT = "AtomicTaskContractV1"
-CAPABILITY_MAP = {"tool_calling": "tool_calling", "structured_output": "json_output", "vision": "vision", "long_context": "long_context"}
+PACKAGE_ID = "https://aqc.local/schemas/execution-package.schema.json"
+CAPABILITY_MAP = {"structured_output": "json_schema", "json_schema": "json_schema", "tool_calling": "tool_calling", "vision": "vision", "long_context": "long_context"}
+MAX_CONTEXT_CHARS = 200_000
 
 
 class AqcImportError(ValueError):
     pass
 
 
+@lru_cache(maxsize=1)
+def contracts() -> dict:
+    documents = [json.loads(path.read_text(encoding="utf-8")) for path in sorted((SCHEMA_DIR / "aqc").glob("*.schema.json"))]
+    return {document["$id"]: document for document in documents}
+
+
 def package_digest(package: dict) -> str:
-    clone = copy.deepcopy(package)
-    clone["integrity"].pop("package_sha256", None)
-    return canonical_sha256(clone)
+    integrity = {key: value for key, value in package["integrity"].items() if key != "package_sha256"}
+    return canonical_sha256({**package, "integrity": integrity})
 
 
-def task_from_aqc(package: dict, task_id: str, inputs=None, verify_digest: bool = True) -> Task:
-    inputs = inputs or {}
-    if package.get("package_schema") != PACKAGE_SCHEMA:
-        raise AqcImportError("unsupported AQC package schema")
-    if package.get("state") != "sealed":
-        raise AqcImportError("only sealed AQC packages can be executed")
-    integration = package.get("integration") or {}
-    if integration.get("task_contract") != TASK_CONTRACT or integration.get("authority") != "proposed_workload":
-        raise AqcImportError("package integration metadata is not an AQC proposal")
-    integrity = package.get("integrity") or {}
-    if integrity.get("canonicalization") != "RFC8785" or integrity.get("hash_algorithm") != "SHA-256":
-        raise AqcImportError("unsupported AQC digest profile")
-    if verify_digest and package_digest(package) != integrity.get("package_sha256"):
-        raise AqcImportError("AQC package digest does not match its contents")
-    tasks = {task["task_id"]: task for task in package.get("tasks", [])}
-    if task_id not in tasks:
-        raise AqcImportError(f"task {task_id} is not in the package")
-    task = tasks[task_id]
-    if task.get("validation_status") != "valid":
-        raise AqcImportError(f"task {task_id} is not valid")
-    missing = [dependency for dependency in task["dependencies"] if dependency not in inputs]
-    if missing:
-        raise AqcImportError(f"missing producer outputs for {', '.join(missing)}")
-    unexpected = [key for key in inputs if key not in task["dependencies"]]
-    if unexpected:
-        raise AqcImportError(f"inputs supplied for non-dependencies {', '.join(unexpected)}")
-    ir = package["ir"]
-    constraint_text = {item["constraint_id"]: item["text"] for item in ir["constraints"]}
-    context_text = {item["context_id"]: item["text"] for item in ir["contexts"] if item["kind"] != "quarantined"}
-    context = [context_text[ref] for ref in task["context_refs"] if ref in context_text]
-    context.extend(f"Output of {dependency}: {inputs[dependency]}" for dependency in task["dependencies"])
-    capabilities = sorted({CAPABILITY_MAP[name] for name in task.get("capability_requirements", []) if name in CAPABILITY_MAP})
-    estimate = task.get("resource_estimate") or {}
-    budget = None
-    if isinstance(estimate.get("output_tokens"), int):
-        budget = max(1, estimate["output_tokens"])
-    output_schema = task.get("output_schema") if isinstance(task.get("output_schema"), dict) else None
-    acceptance = {"type": "json_schema", "schema": output_schema} if output_schema else None
-    return Task(
-        task_id=f"{package['package_id']}:{task_id}",
-        objective=task["objective"],
-        category=task["category"],
-        instructions=tuple(task["instructions"]) + tuple(f"Acceptance criterion: {item}" for item in task["acceptance_criteria"]),
-        constraints=tuple(constraint_text[ref] for ref in task["constraints"] if ref in constraint_text),
-        context=tuple(context),
-        output_schema=output_schema,
-        acceptance=acceptance,
-        required_capabilities=tuple(capabilities),
-        token_budget=budget,
-        metadata={
-            "aqc_query_id": package["query_id"],
-            "aqc_package_id": package["package_id"],
-            "aqc_package_sha256": integrity["package_sha256"],
-            "aqc_task_id": task_id,
-        },
+def check_package(package: dict) -> None:
+    registry = contracts()
+    violations = validate(registry[PACKAGE_ID], package, registry)
+    if violations:
+        raise AqcImportError("package violates its contract: " + "; ".join(str(item) for item in violations[:5]))
+    if package_digest(package) != package["integrity"]["package_sha256"]:
+        raise AqcImportError("package digest does not match its contents")
+    if package["state"] != "sealed":
+        raise AqcImportError("only sealed packages can be executed")
+    failed = [item["check"] for item in package["validation"] if item["status"] == "failed"]
+    unresolved = [item["ambiguity_id"] for item in package["ir"]["ambiguities"] if item["resolution"] == "unresolved"]
+    if failed or unresolved:
+        raise AqcImportError(f"sealed package carries unresolved problems: {', '.join((failed + unresolved)[:5])}")
+
+
+def _bindings(task: dict) -> None:
+    expected = sorted(
+        [f"task:{item}" for item in task["dependencies"]] + [f"requirement:{item}" for item in task["source_requirement_ids"]] + [f"context:{item}" for item in task["context_refs"]]
     )
+    if sorted(item["source"] for item in task["inputs"] if not item["source"].startswith("user:")) != expected:
+        raise AqcImportError("task inputs do not match its producers, requirements and context")
+
+
+def import_task(package: dict, task_id: str, authorization: dict, inputs=None, domain: str = "general", criticality: str = "standard") -> Task:
+    check_package(package)
+    digest, inputs = package["integrity"]["package_sha256"], inputs or {}
+    if authorization["package_sha256"] != digest:
+        raise AqcImportError("authorization does not cover this package digest")
+    task = next((item for item in package["tasks"] if item["task_id"] == task_id), None)
+    if task is None:
+        raise AqcImportError(f"task {task_id} is not in the package")
+    if task["validation_status"] != "valid":
+        raise AqcImportError(f"task {task_id} has validation status {task['validation_status']}")
+    _bindings(task)
+    missing, extra = sorted(set(task["dependencies"]) - set(inputs)), sorted(set(inputs) - set(task["dependencies"]))
+    if missing or extra:
+        raise AqcImportError(f"producer outputs do not match the task: missing {missing}, unexpected {extra}")
+    constraints = {item["constraint_id"]: item["text"] for item in package["ir"]["constraints"]}
+    contexts = {item["context_id"]: item for item in package["ir"]["contexts"]}
+    unknown = [item for item in task["constraints"] if item not in constraints] + [item for item in task["context_refs"] if item not in contexts]
+    if unknown:
+        raise AqcImportError(f"task references undefined objects {', '.join(unknown[:5])}")
+    context = [contexts[item]["text"] for item in task["context_refs"] if contexts[item]["kind"] != "quarantined"]
+    context += [f"Output of {item}: {inputs[item]}" for item in sorted(task["dependencies"])]
+    if any(len(item) > MAX_CONTEXT_CHARS for item in context):
+        raise AqcImportError("a context item exceeds the harness limit")
+    names = task["capability_requirements"]
+    unmapped = sorted(name for name in names if name not in CAPABILITY_MAP)
+    data = {
+        "task_id": f"{package['package_id']}:{task_id}", "objective": task["objective"], "category": task["category"], "domain": domain, "criticality": criticality,
+        "instructions": task["instructions"] + [f"Acceptance criterion: {item}"[:4100] for item in task["acceptance_criteria"] if item],
+        "constraints": [constraints[item] for item in task["constraints"]], "context": context, "output_schema": task["output_schema"],
+        "acceptance": {"type": "json_schema", "schema": task["output_schema"]}, "required_capabilities": sorted({CAPABILITY_MAP[name] for name in names if name in CAPABILITY_MAP}),
+        "metadata": {"aqc_query_id": package["query_id"], "aqc_package_id": package["package_id"], "aqc_package_sha256": digest, "aqc_task_id": task_id,
+                     "aqc_authorization": authorization["reference"], "aqc_unmapped_capabilities": ",".join(unmapped)[:512]},
+    }
+    try:
+        return Task.from_dict(data)
+    except TaskValidationError as error:
+        raise AqcImportError(f"task cannot be represented in the harness contract: {error}") from None

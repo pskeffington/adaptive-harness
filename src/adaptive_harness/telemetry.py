@@ -40,6 +40,10 @@ class Metrics:
         with self._lock:
             self._counters[key] = self._counters.get(key, 0.0) + value
 
+    def total(self, name: str) -> float:
+        with self._lock:
+            return sum(value for (metric, _), value in self._counters.items() if metric == name)
+
     def set(self, name: str, value: float, **labels) -> None:
         with self._lock:
             self._gauges[(name, _labels(labels))] = float(value)

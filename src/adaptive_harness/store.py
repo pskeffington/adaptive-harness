@@ -10,16 +10,16 @@ from .policy import utc_now
 
 GENESIS = "0" * 64
 JSON_FIELDS = ("eligible", "features", "metrics", "trajectory")
-BOOLEAN_FIELDS = ("explored", "passed")
+BOOLEAN_FIELDS = ("passed", "first_passed")
 RECORD_FIELDS = (
-    "experience_id", "created_at", "task_id", "task_signature", "policy_version", "secondary_version", "secondary_share",
-    "arm_id", "arm_sha256", "propensity", "explored", "eligible", "features", "feature_version", "quality_signal",
-    "quality", "passed", "error_class", "reward", "metrics", "trajectory",
+    "experience_id", "group_id", "created_at", "created_ts", "stage", "purpose", "plan", "ordinal", "task_id", "task_signature", "workload_class",
+    "policy_version", "candidate_version", "arm_id", "arm_sha256", "propensity", "eligible", "features", "feature_version", "quality_signal",
+    "quality", "passed", "first_passed", "error_class", "reward", "quality_balance", "metrics", "trajectory",
 )
 COLUMNS = tuple(f"{name}_json" if name in JSON_FIELDS else name for name in RECORD_FIELDS) + ("prev_hash", "record_hash")
 INSERT_EXPERIENCE = f"INSERT INTO experiences ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})"
-POLICY_COLUMNS = ("version", "parent_version", "comparator_version", "status", "confirmed", "body_json", "sha256", "reason", "created_at")
-MUTABLE_POLICY_FIELDS = frozenset({"status", "confirmed", "looks_done", "quality_offset", "comparator_version", "window_start"})
+POLICY_COLUMNS = ("version", "parent_version", "kind", "status", "body_json", "sha256", "reason", "created_at")
+MUTABLE_POLICY_FIELDS = frozenset({"status", "looks_done", "certificate_json"})
 MAX_LESSONS_PER_SIGNATURE = 5
 
 
@@ -118,15 +118,41 @@ class Store:
     def recent_experiences(self, limit: int) -> list:
         return [_decode(row) for row in reversed(self._all("SELECT * FROM experiences ORDER BY seq DESC LIMIT ?", (limit,)))]
 
-    def pair_experiences(self, pair, after: int, limit: int) -> list:
-        rows = self._all(
-            "SELECT * FROM experiences WHERE policy_version = ? AND secondary_version IS ? AND seq > ? ORDER BY seq DESC LIMIT ?", (*pair, after, limit)
-        )
+    def experiences_since(self, seq: int, limit: int) -> list:
+        rows = self._all("SELECT * FROM experiences WHERE seq > ? ORDER BY seq DESC LIMIT ?", (seq, limit))
         return [_decode(row) for row in reversed(rows)]
 
-    def policy_experiences(self, version: int, after: int, until: int) -> list:
-        rows = self._all("SELECT * FROM experiences WHERE policy_version = ? AND seq > ? AND seq <= ? ORDER BY seq", (version, after, until))
-        return [_decode(row) for row in rows]
+    def live_ordinal(self) -> int:
+        return self._one("SELECT COALESCE(MAX(ordinal), 0) FROM experiences WHERE stage != 'offline'")[0]
+
+    def balances(self) -> dict:
+        rows = self._all(
+            "SELECT workload_class, quality_balance FROM experiences WHERE seq IN "
+            "(SELECT MAX(seq) FROM experiences WHERE quality_balance IS NOT NULL GROUP BY workload_class)"
+        )
+        return {row["workload_class"]: row["quality_balance"] for row in rows}
+
+    def controller_state(self):
+        row = self._one("SELECT body_json FROM controller_state")
+        return json.loads(row["body_json"]) if row else None
+
+    def save_controller_state(self, state: dict) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO controller_state VALUES (1, ?, ?) ON CONFLICT (state_id) DO UPDATE SET body_json = excluded.body_json, updated_at = excluded.updated_at",
+                (_dumps(state), self.now()),
+            )
+
+    def queue_review(self, experience_id: str, task_id: str, objective: str, output: str) -> None:
+        with self.transaction() as conn:
+            conn.execute("INSERT INTO review_queue VALUES (?, ?, ?, ?, ?)", (experience_id, task_id, objective, output, self.now()))
+
+    def pending_reviews(self, limit: int) -> list:
+        return [dict(row) for row in self._all("SELECT experience_id, task_id, objective, output, created_at FROM review_queue ORDER BY rowid LIMIT ?", (limit,))]
+
+    def complete_review(self, experience_id: str) -> None:
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM review_queue WHERE experience_id = ?", (experience_id,))
 
     def experience_count(self) -> int:
         return self._one("SELECT COUNT(*) FROM experiences")[0]
@@ -179,6 +205,9 @@ class Store:
         row = self._one("SELECT * FROM policies WHERE status = ?", (status,))
         return dict(row) if row else None
 
+    def policies_with_status(self, status: str) -> list:
+        return [dict(row) for row in self._all("SELECT * FROM policies WHERE status = ? ORDER BY version", (status,))]
+
     def next_policy_version(self) -> int:
         return self._one("SELECT COALESCE(MAX(version), 0) + 1 FROM policies")[0]
 
@@ -209,7 +238,7 @@ class Store:
         conn.execute(f"UPDATE policies SET {assignments} WHERE version = ?", (*fields.values(), version))
 
     def policy_history(self, limit: int) -> list:
-        rows = self._all("SELECT version, parent_version, status, confirmed, quality_offset, sha256, reason, created_at FROM policies ORDER BY version DESC LIMIT ?", (limit,))
+        rows = self._all("SELECT version, parent_version, kind, status, sha256, reason, created_at FROM policies ORDER BY version DESC LIMIT ?", (limit,))
         return [dict(row) for row in rows]
 
     def policy_events(self, limit: int) -> list:
@@ -231,25 +260,23 @@ class Store:
     def lessons(self, signature: str, limit: int) -> list:
         return [row["text"] for row in self._all("SELECT text FROM lessons WHERE task_signature = ? ORDER BY lesson_id DESC LIMIT ?", (signature, limit))]
 
-    def add_recovery(self, error_class: str, arm_id: str, reward: float) -> None:
+    def _add_outcome(self, table, columns, key, success) -> None:
         with self.transaction() as conn:
             conn.execute(
-                "INSERT INTO recovery_stats VALUES (?, ?, 1, ?) ON CONFLICT (error_class, arm_id) "
-                "DO UPDATE SET pulls = pulls + 1, reward_sum = reward_sum + excluded.reward_sum",
-                (error_class, arm_id, reward),
+                f"INSERT INTO {table} VALUES (?, ?, ?, ?) ON CONFLICT ({', '.join(columns)}) "
+                "DO UPDATE SET successes = successes + excluded.successes, failures = failures + excluded.failures",
+                (*key, int(success), int(not success)),
             )
+
+    def add_recovery(self, error_class: str, arm_id: str, success: bool) -> None:
+        self._add_outcome("recovery_stats", ("error_class", "arm_id"), (error_class, arm_id), success)
 
     def recovery_stats(self, error_class: str) -> dict:
-        rows = self._all("SELECT arm_id, pulls, reward_sum FROM recovery_stats WHERE error_class = ?", (error_class,))
-        return {row["arm_id"]: (row["pulls"], row["reward_sum"]) for row in rows}
+        rows = self._all("SELECT arm_id, successes, failures FROM recovery_stats WHERE error_class = ?", (error_class,))
+        return {row["arm_id"]: (row["successes"], row["failures"]) for row in rows}
 
     def add_tool_outcome(self, capability: str, tool: str, success: bool) -> None:
-        with self.transaction() as conn:
-            conn.execute(
-                "INSERT INTO tool_stats VALUES (?, ?, ?, ?) ON CONFLICT (capability, tool) "
-                "DO UPDATE SET successes = successes + excluded.successes, failures = failures + excluded.failures",
-                (capability, tool, int(success), int(not success)),
-            )
+        self._add_outcome("tool_stats", ("capability", "tool"), (capability, tool), success)
 
     def tool_stats(self, capability: str) -> dict:
         rows = self._all("SELECT tool, successes, failures FROM tool_stats WHERE capability = ?", (capability,))

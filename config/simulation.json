@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.0.0",
+  "schema_version": "3.0.0",
   "models": {
     "small": {
       "provider": "simulated", "model": "sim-small", "capabilities": [], "price_in_per_mtok": 0.1, "price_out_per_mtok": 0.4,
@@ -27,24 +27,46 @@
     "weights": {"tokens": 0.15, "latency_ms": 0.15, "cost_usd": 0.2, "tool_calls": 0.05},
     "budgets": {"tokens": 3000, "latency_ms": 8000, "cost_usd": 0.008, "tool_calls": 8}
   },
+  "quality": {
+    "default_class": "standard",
+    "classes": {
+      "standard": {"margin": 0.02, "domains": ["general"], "terms": []},
+      "critical": {
+        "margin": 0.0,
+        "domains": ["scientific", "mathematical", "biomedical", "security"],
+        "terms": ["patient", "patients", "clinical", "diagnosis", "adverse event", "p-value", "confidence interval", "hypothesis test", "theorem", "proof",
+                  "vulnerability", "exploit", "credential", "credentials", "encryption key"]
+      }
+    },
+    "bound_z": 1.645,
+    "ledger_cap_tasks": 500
+  },
+  "exploration": {"start_rate": 0.05, "max_rate": 0.1, "increase_per_1000_tasks": 0.01, "cooldown_tasks": 300, "quality_share": 0.5},
   "learning": {
-    "discount": 0.9995, "ridge_lambda": 1.0, "arm_ridge_lambda": 10.0, "prior_reward": 0.5, "prior_quality": 0.7, "default_arm_bonus": 0.05,
-    "interval_experiences": 50, "refit_interval": 200, "replay_capacity": 20000, "min_samples": 200
+    "discount": 0.9999, "ridge_lambda": 1.0, "arm_ridge_lambda": 10.0, "prior_reward": 0.5, "prior_quality": 0.7,
+    "interval_experiences": 50, "refit_interval": 300, "replay_groups": 4000, "minimum_groups": 300
   },
-  "exploration": {"gamma_scale": 100.0, "cap": 0.25, "cap_max": 0.3},
-  "rollout": {
-    "canary_share": 0.3, "probation_share": 0.3, "holdback_share": 0.02, "looks": [200, 500, 1200, 2400], "alpha": 0.05,
-    "min_improvement": 0.0, "quality_margin": 0.05, "harm_z": 2.33, "harm_min_samples": 100,
-    "probation_tasks": 400, "regression_window": 600, "canary_max_tasks": 4800
+  "stages": {
+    "offline": {"max_tasks": 400, "max_tokens": 5000000, "max_cost_usd": 50.0},
+    "shadow": {
+      "learning_rate": 0.5, "qualification_rate": 1.0, "monitor_rate": 0.1, "token_capacity": 3000000, "token_accrual": 0.5, "looks": [300, 600, 1200, 2400]
+    },
+    "canary": {"share": 0.1, "evidence_tasks": 100, "max_tasks": 3000}
   },
-  "drift": {"reference_tasks": 300, "slack": 0.15, "threshold": 28.0, "retention": 0.1},
+  "gates": {
+    "alpha": 0.05, "min_reward_gain": 0.0, "latency_tolerance": 0.1, "cost_tolerance": 0.1, "error_tolerance": 0.02, "harm_z": 2.33, "screen_slack": 0.5
+  },
+  "monitoring": {
+    "reference_tasks": 200, "slack": 0.02, "threshold": 11.5, "workload_reference": 400, "workload_window": 300, "workload_z": 5.0,
+    "examination_tasks": 200, "examination_limit": 1000, "confirm_z": 2.6, "latency_ratio": 1.25, "cost_ratio": 1.25,
+    "expected_feedback_s": 120.0, "overdue_fraction": 0.5, "blind_limit_tasks": 1000
+  },
   "feedback": {
-    "max_weight": 0.2, "untrusted_weight": 0.25, "rate_limit_per_source_per_min": 120,
+    "max_weight": 0.2, "untrusted_weight": 0.25, "rate_limit_per_source_per_min": 100000, "review_queue": false,
     "sources": {"independent-review": {"trusted": true}, "end-user": {"trusted": false}}
   },
-  "recovery": {"max_retries": 2, "prior_order": ["a4", "a5", "a3", "a2", "a1", "a0"], "exploration": 0.15},
+  "recovery": {"max_retries": 3, "prior_order": ["a4", "a5", "a3", "a2", "a1", "a0"]},
   "scheduler": {"max_concurrency": 8, "queue_capacity": 256, "tokens_per_minute": 5000000, "default_timeout_s": 120},
-  "storage": {"max_experiences": 200000},
   "mcp": {"servers": [], "tool_capabilities": {}, "max_tool_calls": 4},
-  "api": {"host": "127.0.0.1", "port": 8790, "max_body_bytes": 1048576}
+  "api": {"host": "127.0.0.1", "port": 8790, "max_body_bytes": 1048576, "max_connections": 128, "read_timeout_s": 30}
 }

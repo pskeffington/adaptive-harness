@@ -1,76 +1,39 @@
 from .features import DIMENSION
 from .linalg import cholesky, solve_factored
 
-RESCALE_SPAN = 4096
-TARGETS = ("reward", "quality")
+TARGETS = ("reward", "quality", "first_pass", "log_latency", "log_cost")
 
 
-class OutcomeModel:
-    def __init__(self, config):
-        learning = config.learning
-        self.arms = tuple(config.arms)
-        self.default_arm = config.default_arm
-        self.discount = learning["discount"]
-        self.pooled_ridge = learning["ridge_lambda"]
-        self.arm_ridge = [learning["ridge_lambda"]] + [learning["arm_ridge_lambda"]] * (DIMENSION - 1)
-        self.priors = {"reward": learning["prior_reward"], "quality": learning["prior_quality"]}
-        self.default_arm_bonus = learning["default_arm_bonus"]
-        self.position = 0
-        self.reference = 0
-        self.gram = {arm: [[0.0] * DIMENSION for _ in range(DIMENSION)] for arm in self.arms}
-        self.moments = {target: {arm: [0.0] * DIMENSION for arm in self.arms} for target in TARGETS}
-        self.samples = {arm: 0.0 for arm in self.arms}
-
-    def advance(self, seq: int) -> None:
-        self.position = max(self.position, seq)
-        if self.position - self.reference > RESCALE_SPAN:
-            self._rescale()
-
-    def _rescale(self) -> None:
-        self._scale(self.discount ** (self.position - self.reference))
-        self.reference = self.position
-
-    def _scale(self, factor: float) -> None:
-        for arm in self.arms:
-            self.gram[arm] = [[value * factor for value in row] for row in self.gram[arm]]
-            self.samples[arm] *= factor
-            for moments in self.moments.values():
-                moments[arm] = [value * factor for value in moments[arm]]
-
-    def forget(self, retention: float) -> None:
-        self._scale(retention)
-
-    def add(self, arm: str, seq: int, sx, reward: float, quality: float, weight: float) -> None:
-        scale = weight * self.discount ** (self.reference - seq)
-        gram, reward_moment, quality_moment = self.gram[arm], self.moments["reward"][arm], self.moments["quality"][arm]
-        for i, vi in sx:
-            weighted = scale * vi
-            reward_moment[i] += weighted * reward
-            quality_moment[i] += weighted * quality
-            row = gram[i]
-            for j, vj in sx:
+def fit_outcomes(observations, config, position: int) -> dict:
+    learning, size = config.learning, range(DIMENSION)
+    discount, priors = learning["discount"], {"reward": learning["prior_reward"], "quality": learning["prior_quality"], "first_pass": learning["prior_quality"]}
+    gram = {arm: [[0.0] * DIMENSION for _ in size] for arm in config.arms}
+    moments = {arm: {target: [0.0] * DIMENSION for target in TARGETS} for arm in config.arms}
+    samples = {arm: 0.0 for arm in config.arms}
+    for item in observations:
+        weight = item.fit_weight * discount ** (position - item.seq)
+        rows, sums = gram[item.arm], moments[item.arm]
+        samples[item.arm] += weight
+        targets = [(sums[target], getattr(item, target)) for target in TARGETS]
+        for i, vi in item.sx:
+            weighted = weight * vi
+            for vector, value in targets:
+                vector[i] += weighted * value
+            row = rows[i]
+            for j, vj in item.sx:
                 row[j] += weighted * vj
-        self.samples[arm] += scale
-
-    def effective_samples(self) -> float:
-        return self.discount ** (self.position - self.reference) * sum(self.samples.values())
-
-    def fit(self) -> dict:
-        factor, size = self.discount ** (self.position - self.reference), range(DIMENSION)
-        gram = {arm: [[factor * value for value in row] for row in self.gram[arm]] for arm in self.arms}
-        moments = {target: {arm: [factor * value for value in self.moments[target][arm]] for arm in self.arms} for target in TARGETS}
-        pooled = cholesky([[sum(gram[arm][i][j] for arm in self.arms) + (self.pooled_ridge if i == j else 0.0) for j in size] for i in size])
-        shared = {}
+    ridge = learning["ridge_lambda"]
+    arm_ridge = [ridge] + [learning["arm_ridge_lambda"]] * (DIMENSION - 1)
+    pooled = cholesky([[sum(gram[arm][i][j] for arm in config.arms) + (ridge if i == j else 0.0) for j in size] for i in size])
+    total, shared = sum(samples.values()), {}
+    for target in TARGETS:
+        combined = [sum(moments[arm][target][i] for arm in config.arms) for i in size]
+        prior = priors.get(target, combined[0] / total if total > 0.0 else 0.0)
+        shared[target] = solve_factored(pooled, [combined[0] + ridge * prior] + combined[1:])
+    result = {}
+    for arm in config.arms:
+        lower = cholesky([[gram[arm][i][j] + (arm_ridge[i] if i == j else 0.0) for j in size] for i in size])
+        result[arm] = {"n_eff": samples[arm]}
         for target in TARGETS:
-            total = [sum(moments[target][arm][i] for arm in self.arms) for i in size]
-            total[0] += self.pooled_ridge * self.priors[target]
-            shared[target] = solve_factored(pooled, total)
-        arms = {}
-        for arm in self.arms:
-            lower = cholesky([[gram[arm][i][j] + (self.arm_ridge[i] if i == j else 0.0) for j in size] for i in size])
-            bonus = self.default_arm_bonus if arm == self.default_arm else 0.0
-            arms[arm] = {"n_eff": max(0.0, factor * self.samples[arm])}
-            for target in TARGETS:
-                center = [shared[target][0] + bonus] + shared[target][1:]
-                arms[arm][target] = solve_factored(lower, [moments[target][arm][i] + self.arm_ridge[i] * center[i] for i in size])
-        return arms
+            result[arm][target] = solve_factored(lower, [moments[arm][target][i] + arm_ridge[i] * shared[target][i] for i in size])
+    return result

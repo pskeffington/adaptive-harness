@@ -24,6 +24,8 @@ TOPICS = ("billing", "telemetry", "inventory", "routing", "consent", "imaging", 
 SUBJECTS = ("pipeline", "report", "migration", "schedule", "audit", "dashboard", "contract", "registry")
 VERBS = {"analyze": "Analyze", "implement": "Implement", "transform": "Convert", "explain": "Explain", "verify": "Verify"}
 METHODS = ("stratified", "windowed", "incremental", "bootstrapped", "partitioned")
+CRITICAL_RATE = 0.15
+DOMAINS = ("scientific", "mathematical", "biomedical", "security")
 FILLER = (
     "The {topic} team met to review open items.",
     "Several stakeholders asked for a clearer {subject} overview.",
@@ -61,6 +63,7 @@ class SimulatedWorld:
         self.truth = {}
         self.skill_shift = {}
         self.error_shift = {}
+        self.latency_factor = {}
 
     def generate(self, index: int, mix=None, verifiable: bool = True) -> Task:
         mix = mix or DEFAULT_MIX
@@ -83,10 +86,11 @@ class SimulatedWorld:
             task_id=task_id,
             objective=f"{VERBS[category]} the {topic} {subject} and return its result code.",
             category=category,
+            domain=rng.choice(DOMAINS) if rng.random() < CRITICAL_RATE else "general",
             constraints=("Return the result code exactly as issued.",),
             context=(" ".join(sentences),),
             acceptance={"type": "contains_all", "terms": [answer]} if verifiable else None,
-            difficulty_hint=round(min(1.0, max(0.0, difficulty + rng.gauss(0.0, 0.08))), 3),
+            difficulty_hint=round(min(1.0, max(0.0, difficulty + random.Random(stable_seed(self.seed, "hint", index)).gauss(0.0, 0.08))), 3),
         )
 
     def success_probability(self, task_id, arm, spec, prompt_text) -> float:
@@ -106,8 +110,11 @@ class SimulatedWorld:
         sim = spec.simulation
         return sim["latency_ms_base"] + tokens_in * sim["prefill_ms_per_token"] + tokens_out * 1000.0 / sim["tokens_per_s"]
 
+    def is_correct(self, task_id: str, output: str) -> bool:
+        return self.truth[task_id].answer in output
+
     def episode_values(self, task, config, objective) -> dict:
-        order, attempts = config.recovery["prior_order"], 1 + config.recovery["max_retries"]
+        order, attempts, verifiable = config.recovery["prior_order"], 1 + config.recovery["max_retries"], task.acceptance is not None
         profile = {}
         for arm_id, arm in config.arms.items():
             spec, prompt = config.models[arm.model], compile_prompt(task, arm)
@@ -127,14 +134,17 @@ class SimulatedWorld:
             error, success, done, failed = profile[arm_id]
             finished = total(spent, done)
             metrics = {"tokens_in": finished[0], "tokens_out": finished[1], "latency_ms": finished[2], "cost_usd": finished[3], "tool_calls": 0, "memory_mib_s": None}
-            result = (1.0 - error) * success * objective.reward(1.0, metrics)
+            reward, quality = (1.0 - error) * success * objective.reward(1.0, metrics), (1.0 - error) * success
             tried = tried + (arm_id,)
             rest = [candidate for candidate in order if candidate not in tried]
             if len(tried) < attempts and rest:
-                result += (1.0 - error) * (1.0 - success) * value(rest[0], tried, finished)
                 others = [candidate for candidate in rest if config.arms[candidate].model != config.arms[arm_id].model] or rest
-                result += error * value(others[0], tried, total(spent, failed))
-            return result
+                branches = [(error, value(others[0], tried, total(spent, failed)))]
+                if verifiable:
+                    branches.append(((1.0 - error) * (1.0 - success), value(rest[0], tried, finished)))
+                for probability, (later_reward, later_quality) in branches:
+                    reward, quality = reward + probability * later_reward, quality + probability * later_quality
+            return reward, quality
 
         return {arm_id: value(arm_id, (), (0, 0, 0.0, 0.0)) for arm_id in config.arms}
 
@@ -143,6 +153,9 @@ class SimulatedAdapter:
     def __init__(self, world: SimulatedWorld, spec):
         self.world = world
         self.spec = spec
+
+    def close(self) -> None:
+        return
 
     def complete(self, request) -> InferenceResult:
         world, arm = self.world, request.arm
@@ -157,4 +170,5 @@ class SimulatedAdapter:
         correct = success < world.success_probability(request.task_id, arm, self.spec, text)
         answer = world.truth[request.task_id].answer if correct else "ANS-unresolved"
         output = answer if arm.template == "direct" else json.dumps({"result": answer})
-        return InferenceResult(output, tokens_in, tokens_out, world.latency_ms(self.spec, tokens_in, tokens_out) * noise, (), "simulated")
+        latency = world.latency_ms(self.spec, tokens_in, tokens_out) * noise * world.latency_factor.get(self.spec.name, 1.0)
+        return InferenceResult(output, tokens_in, tokens_out, latency, (), "simulated")
