@@ -1,0 +1,236 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adaptive-harness.local/schemas/harness-config.schema.json",
+  "title": "HarnessConfig",
+  "type": "object",
+  "required": ["schema_version", "models", "arms", "default_arm", "objective", "learning", "exploration", "rollout", "drift", "feedback", "recovery", "scheduler", "storage", "mcp", "api"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "2.0.0"},
+    "models": {"type": "object", "minProperties": 1, "maxProperties": 32, "additionalProperties": {"$ref": "#/$defs/model"}},
+    "arms": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/arm"}},
+    "default_arm": {"type": "string"},
+    "objective": {
+      "type": "object",
+      "required": ["weights", "budgets"],
+      "additionalProperties": false,
+      "properties": {
+        "weights": {"$ref": "#/$defs/metric_weights"},
+        "budgets": {"$ref": "#/$defs/metric_budgets"}
+      }
+    },
+    "learning": {
+      "type": "object",
+      "required": ["discount", "ridge_lambda", "arm_ridge_lambda", "prior_reward", "prior_quality", "default_arm_bonus", "interval_experiences", "refit_interval", "replay_capacity", "min_samples"],
+      "additionalProperties": false,
+      "properties": {
+        "discount": {"type": "number", "exclusiveMinimum": 0.9, "maximum": 1},
+        "ridge_lambda": {"type": "number", "exclusiveMinimum": 0},
+        "arm_ridge_lambda": {"type": "number", "exclusiveMinimum": 0},
+        "prior_reward": {"type": "number", "minimum": 0, "maximum": 1},
+        "prior_quality": {"type": "number", "minimum": 0, "maximum": 1},
+        "default_arm_bonus": {"type": "number", "minimum": 0, "maximum": 0.5},
+        "interval_experiences": {"type": "integer", "minimum": 1},
+        "refit_interval": {"type": "integer", "minimum": 1},
+        "replay_capacity": {"type": "integer", "minimum": 100, "maximum": 1000000},
+        "min_samples": {"type": "integer", "minimum": 1}
+      }
+    },
+    "exploration": {
+      "type": "object",
+      "required": ["gamma_scale", "cap", "cap_max"],
+      "additionalProperties": false,
+      "properties": {
+        "gamma_scale": {"type": "number", "minimum": 0},
+        "cap": {"type": "number", "minimum": 0},
+        "cap_max": {"type": "number", "minimum": 0, "maximum": 0.5}
+      }
+    },
+    "rollout": {
+      "type": "object",
+      "required": ["canary_share", "probation_share", "holdback_share", "looks", "alpha", "min_improvement", "quality_margin", "harm_z", "harm_min_samples", "probation_tasks", "regression_window", "canary_max_tasks"],
+      "additionalProperties": false,
+      "properties": {
+        "canary_share": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.5},
+        "probation_share": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.5},
+        "holdback_share": {"type": "number", "minimum": 0, "maximum": 0.5},
+        "looks": {"type": "array", "minItems": 1, "maxItems": 10, "items": {"type": "integer", "minimum": 20}},
+        "alpha": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.5},
+        "min_improvement": {"type": "number", "minimum": 0, "maximum": 1},
+        "quality_margin": {"type": "number", "minimum": 0, "maximum": 1},
+        "harm_z": {"type": "number", "exclusiveMinimum": 0},
+        "harm_min_samples": {"type": "integer", "minimum": 20},
+        "probation_tasks": {"type": "integer", "minimum": 20},
+        "regression_window": {"type": "integer", "minimum": 20},
+        "canary_max_tasks": {"type": "integer", "minimum": 20}
+      }
+    },
+    "drift": {
+      "type": "object",
+      "required": ["reference_tasks", "slack", "threshold", "retention"],
+      "additionalProperties": false,
+      "properties": {
+        "reference_tasks": {"type": "integer", "minimum": 20},
+        "slack": {"type": "number", "minimum": 0},
+        "threshold": {"type": "number", "exclusiveMinimum": 0},
+        "retention": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "feedback": {
+      "type": "object",
+      "required": ["max_weight", "untrusted_weight", "rate_limit_per_source_per_min", "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "max_weight": {"type": "number", "minimum": 0, "maximum": 0.5},
+        "untrusted_weight": {"type": "number", "minimum": 0, "maximum": 1},
+        "rate_limit_per_source_per_min": {"type": "integer", "minimum": 1},
+        "sources": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": {"pattern": "^[a-z0-9._-]{1,64}$"},
+          "additionalProperties": {
+            "type": "object",
+            "required": ["trusted"],
+            "additionalProperties": false,
+            "properties": {
+              "trusted": {"type": "boolean"},
+              "token_env": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}
+            }
+          }
+        }
+      }
+    },
+    "recovery": {
+      "type": "object",
+      "required": ["max_retries", "prior_order", "exploration"],
+      "additionalProperties": false,
+      "properties": {
+        "max_retries": {"type": "integer", "minimum": 0, "maximum": 4},
+        "prior_order": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "exploration": {"type": "number", "minimum": 0, "maximum": 2}
+      }
+    },
+    "scheduler": {
+      "type": "object",
+      "required": ["max_concurrency", "queue_capacity", "tokens_per_minute", "default_timeout_s"],
+      "additionalProperties": false,
+      "properties": {
+        "max_concurrency": {"type": "integer", "minimum": 1, "maximum": 512},
+        "queue_capacity": {"type": "integer", "minimum": 1, "maximum": 100000},
+        "tokens_per_minute": {"type": "integer", "minimum": 1},
+        "default_timeout_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600}
+      }
+    },
+    "storage": {
+      "type": "object",
+      "required": ["max_experiences"],
+      "additionalProperties": false,
+      "properties": {"max_experiences": {"type": "integer", "minimum": 100, "maximum": 100000000}}
+    },
+    "mcp": {
+      "type": "object",
+      "required": ["servers", "tool_capabilities", "max_tool_calls"],
+      "additionalProperties": false,
+      "properties": {
+        "servers": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/mcp_server"}},
+        "tool_capabilities": {"type": "object", "additionalProperties": {"type": "array", "minItems": 1, "items": {"type": "string"}}},
+        "max_tool_calls": {"type": "integer", "minimum": 0, "maximum": 32}
+      }
+    },
+    "api": {
+      "type": "object",
+      "required": ["host", "port", "max_body_bytes"],
+      "additionalProperties": false,
+      "properties": {
+        "host": {"type": "string", "minLength": 1},
+        "port": {"type": "integer", "minimum": 0, "maximum": 65535},
+        "max_body_bytes": {"type": "integer", "minimum": 1024, "maximum": 33554432}
+      }
+    }
+  },
+  "$defs": {
+    "metric_weights": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tokens": {"type": "number", "minimum": 0},
+        "latency_ms": {"type": "number", "minimum": 0},
+        "cost_usd": {"type": "number", "minimum": 0},
+        "tool_calls": {"type": "number", "minimum": 0},
+        "memory_mib_s": {"type": "number", "minimum": 0}
+      }
+    },
+    "metric_budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tokens": {"type": "number", "exclusiveMinimum": 0},
+        "latency_ms": {"type": "number", "exclusiveMinimum": 0},
+        "cost_usd": {"type": "number", "exclusiveMinimum": 0},
+        "tool_calls": {"type": "number", "exclusiveMinimum": 0},
+        "memory_mib_s": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "arm": {
+      "type": "object",
+      "required": ["arm_id", "model", "template", "compression", "temperature", "max_output_tokens"],
+      "additionalProperties": false,
+      "properties": {
+        "arm_id": {"type": "string", "pattern": "^[a-z0-9_-]{1,32}$"},
+        "model": {"type": "string"},
+        "template": {"enum": ["direct", "structured", "reflect"]},
+        "compression": {"enum": ["none", "light", "aggressive"]},
+        "temperature": {"type": "number", "minimum": 0, "maximum": 2},
+        "max_output_tokens": {"type": "integer", "minimum": 1, "maximum": 131072}
+      }
+    },
+    "model": {
+      "type": "object",
+      "required": ["provider", "model", "capabilities", "price_in_per_mtok", "price_out_per_mtok"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": {"enum": ["openai_compatible", "simulated"]},
+        "profile": {"enum": ["generic", "qwen"]},
+        "model": {"type": "string", "minLength": 1},
+        "base_url": {"type": "string", "pattern": "^https?://[^\\s]+$"},
+        "api_key_env": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+        "ca_file": {"type": "string", "minLength": 1},
+        "capabilities": {"type": "array", "uniqueItems": true, "items": {"enum": ["json_schema", "tool_calling", "vision", "long_context"]}},
+        "max_tokens_field": {"enum": ["max_tokens", "max_completion_tokens"]},
+        "price_in_per_mtok": {"type": "number", "minimum": 0},
+        "price_out_per_mtok": {"type": "number", "minimum": 0},
+        "kv_bytes_per_token": {"type": "number", "exclusiveMinimum": 0},
+        "connect_timeout_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 60},
+        "timeout_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600},
+        "max_retries": {"type": "integer", "minimum": 0, "maximum": 5},
+        "max_concurrency": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "extra_body": {"type": "object"},
+        "simulation": {
+          "type": "object",
+          "required": ["skill", "latency_ms_base", "prefill_ms_per_token", "tokens_per_s", "error_rate"],
+          "additionalProperties": false,
+          "properties": {
+            "skill": {"type": "number"},
+            "latency_ms_base": {"type": "number", "minimum": 0},
+            "prefill_ms_per_token": {"type": "number", "minimum": 0},
+            "tokens_per_s": {"type": "number", "exclusiveMinimum": 0},
+            "error_rate": {"type": "number", "minimum": 0, "maximum": 1}
+          }
+        }
+      }
+    },
+    "mcp_server": {
+      "type": "object",
+      "required": ["name", "command", "allowed_tools"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9_-]{1,32}$"},
+        "command": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "allowed_tools": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-zA-Z0-9_.-]{1,64}$"}},
+        "idempotent_tools": {"type": "array", "uniqueItems": true, "items": {"type": "string"}},
+        "env_passthrough": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}},
+        "timeout_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 300}
+      }
+    }
+  }
+}
