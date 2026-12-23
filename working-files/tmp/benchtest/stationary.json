@@ -1,0 +1,95 @@
+{
+ "meta": {
+  "config_sha256": "387e6496d14d956f18e7520b647b0be33c30d282d40c84ebe464ed4abb175e38",
+  "harness_version": "0.1.0",
+  "platform": "Linux x86_64",
+  "python": "3.12.3",
+  "registry_sha256": "6206a980da4d58719c8d26cf2e9190bdfd3d69274c77a4575ce5d46b3ee3a0c7",
+  "simulated": true,
+  "started_at": "2026-12-23T06:27:17Z"
+ },
+ "runs": [
+  {
+   "adaptive": {
+    "arm_share": {
+     "a0": 0.0295,
+     "a1": 0.025,
+     "a2": 0.0165,
+     "a3": 0.03,
+     "a4": 0.8745,
+     "a5": 0.0245
+    },
+    "block_expected_reward": [
+     0.55798,
+     0.54924,
+     0.55541,
+     0.55161
+    ],
+    "chain_valid": true,
+    "cold_start_expected_reward_first_500": 0.55798,
+    "cost_per_success_usd": 0.006357886253369273,
+    "cumulative_regret": 185.7964679722758,
+    "final_success_rate": 0.9275,
+    "first_attempt_pass_rate": 0.788,
+    "harness_throughput_tasks_per_s": 1592.0009327292985,
+    "harness_wall_p50_ms": 0.3958539999757704,
+    "harness_wall_p95_ms": 1.225042999976722,
+    "learning_step_wall_p95_ms": 36.29764900006194,
+    "mean_attempts": 1.309,
+    "mean_expected_reward": 0.5535603544412827,
+    "mean_oracle_reward": 0.6464585884274207,
+    "mean_realized_reward": 0.550926236390625,
+    "promotions": 0,
+    "rollbacks": 0,
+    "simulated_latency_p50_ms": 8704.327,
+    "simulated_latency_p95_ms": 19815.136,
+    "tasks": 2000,
+    "tokens_per_success": 963.4355795148248
+   },
+   "oracle_expected": 0.6464585884274207,
+   "seed": 0,
+   "static_default": {
+    "arm_share": {
+     "a4": 1.0
+    },
+    "block_expected_reward": [
+     0.56278,
+     0.55948,
+     0.56081,
+     0.55781
+    ],
+    "chain_valid": true,
+    "cold_start_expected_reward_first_500": 0.56278,
+    "cost_per_success_usd": 0.006535391585760518,
+    "cumulative_regret": 172.4798864772474,
+    "final_success_rate": 0.927,
+    "first_attempt_pass_rate": 0.8295,
+    "harness_throughput_tasks_per_s": 2296.17957945284,
+    "harness_wall_p50_ms": 0.33614500000567205,
+    "harness_wall_p95_ms": 1.1365440000190574,
+    "learning_step_wall_p95_ms": 0.0,
+    "mean_attempts": 1.265,
+    "mean_expected_reward": 0.5602186451887969,
+    "mean_oracle_reward": 0.6464585884274207,
+    "mean_realized_reward": 0.56830331389375,
+    "promotions": 0,
+    "rollbacks": 0,
+    "simulated_latency_p50_ms": 8670.521,
+    "simulated_latency_p95_ms": 19270.990999999998,
+    "tasks": 2000,
+    "tokens_per_success": 944.4271844660194
+   },
+   "static_expected_by_arm": {
+    "a0": 0.4005527651111253,
+    "a1": 0.4490255513687064,
+    "a2": 0.5802128153890739,
+    "a3": 0.597359323704008,
+    "a4": 0.5602186451887969,
+    "a5": 0.5128542294784002
+   }
+  }
+ ],
+ "scenario": "stationary",
+ "seeds": 1,
+ "tasks": 2000
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adaptive-harness.local/schemas/experience.schema.json",
+  "title": "ExperienceRecord",
+  "type": "object",
+  "required": ["experience_id", "created_at", "task_id", "task_signature", "kind", "policy_version", "arm_id", "propensity", "explored", "eligible", "features", "feature_version", "verifier_score", "success", "passed", "verified", "error_class", "quality", "reward", "metrics", "trajectory"],
+  "additionalProperties": false,
+  "properties": {
+    "seq": {"type": "integer", "minimum": 1},
+    "experience_id": {"type": "string", "minLength": 1},
+    "created_at": {"type": "string"},
+    "task_id": {"type": "string"},
+    "task_signature": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "kind": {"enum": ["decision", "recovery"]},
+    "policy_version": {"type": "integer", "minimum": 0},
+    "arm_id": {"type": "string"},
+    "propensity": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1},
+    "explored": {"type": "boolean"},
+    "eligible": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+    "features": {"type": "array", "items": {"type": "number"}},
+    "feature_version": {"type": "string"},
+    "verifier_score": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+    "success": {"type": "boolean"},
+    "passed": {"type": "boolean"},
+    "verified": {"type": "boolean"},
+    "error_class": {"type": ["string", "null"]},
+    "quality": {"type": "number", "minimum": 0, "maximum": 1},
+    "reward": {"type": "number", "minimum": 0, "maximum": 1},
+    "metrics": {
+      "type": "object",
+      "required": ["tokens_in", "tokens_out", "latency_ms", "cost_usd", "tool_calls"],
+      "additionalProperties": false,
+      "properties": {
+        "tokens_in": {"type": "integer", "minimum": 0},
+        "tokens_out": {"type": "integer", "minimum": 0},
+        "latency_ms": {"type": "number", "minimum": 0},
+        "cost_usd": {"type": "number", "minimum": 0},
+        "tool_calls": {"type": "integer", "minimum": 0}
+      }
+    },
+    "trajectory": {"type": "object"}
+  }
+}

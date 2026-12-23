@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adaptive-harness.local/schemas/task-request.schema.json",
+  "title": "POST /v1/tasks",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "task": {"type": "object"},
+    "aqc": {
+      "type": "object",
+      "required": ["package", "task_id"],
+      "additionalProperties": false,
+      "properties": {
+        "package": {"type": "object"},
+        "task_id": {"type": "string", "pattern": "^task-[0-9]{3,}$"},
+        "inputs": {"type": "object", "additionalProperties": {"type": "string", "maxLength": 200000}}
+      }
+    },
+    "timeout_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 600}
+  },
+  "anyOf": [{"required": ["task"]}, {"required": ["aqc"]}]
+}

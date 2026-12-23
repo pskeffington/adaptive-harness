@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0.0",
+  "models": {
+    "small": {"provider": "simulated", "model": "sim-small", "capabilities": ["json_output"], "price_in_per_mtok": 0.1, "price_out_per_mtok": 0.4, "timeout_s": 30, "max_retries": 1,
+      "simulation": {"skill": 0.42, "latency_ms_base": 120, "prefill_ms_per_token": 0.05, "tokens_per_s": 150, "error_rate": 0.02}},
+    "medium": {"provider": "simulated", "model": "sim-medium", "capabilities": ["json_output"], "price_in_per_mtok": 0.5, "price_out_per_mtok": 1.5, "timeout_s": 30, "max_retries": 1,
+      "simulation": {"skill": 0.58, "latency_ms_base": 250, "prefill_ms_per_token": 0.1, "tokens_per_s": 80, "error_rate": 0.01}},
+    "large": {"provider": "simulated", "model": "sim-large", "capabilities": ["json_output"], "price_in_per_mtok": 3.0, "price_out_per_mtok": 15.0, "timeout_s": 60, "max_retries": 1,
+      "simulation": {"skill": 0.74, "latency_ms_base": 600, "prefill_ms_per_token": 0.25, "tokens_per_s": 40, "error_rate": 0.005}}
+  },
+  "arms": [
+    {"arm_id": "a0", "model": "small", "template": "direct", "compression": "aggressive", "temperature": 0.0, "max_output_tokens": 512},
+    {"arm_id": "a1", "model": "small", "template": "structured", "compression": "light", "temperature": 0.0, "max_output_tokens": 1024},
+    {"arm_id": "a2", "model": "medium", "template": "direct", "compression": "light", "temperature": 0.0, "max_output_tokens": 1024},
+    {"arm_id": "a3", "model": "medium", "template": "structured", "compression": "none", "temperature": 0.0, "max_output_tokens": 1024},
+    {"arm_id": "a4", "model": "large", "template": "structured", "compression": "none", "temperature": 0.0, "max_output_tokens": 2048},
+    {"arm_id": "a5", "model": "large", "template": "reflect", "compression": "light", "temperature": 0.0, "max_output_tokens": 2048}
+  ],
+  "default_arm": "a4",
+  "objective": {
+    "weights": {"tokens": 0.15, "latency_ms": 0.15, "cost_usd": 0.2, "tool_calls": 0.05},
+    "budgets": {"tokens": 3000, "latency_ms": 8000, "cost_usd": 0.008, "tool_calls": 8}
+  },
+  "exploration": {"alpha": 0.1, "alpha_max": 2.0, "epsilon": 0.15, "epsilon_max": 0.2, "epsilon_floor": 0.05, "epsilon_decay": 0.75, "ridge_lambda": 1.0, "arm_ridge_lambda": 10.0, "discount": 0.999},
+  "learning": {"interval_experiences": 100, "replay_capacity": 20000, "min_window": 300, "max_window": 1500, "min_samples": 300, "z": 1.645,
+    "min_improvement": 0.0, "cooldown": 200, "unverified_weight": 0.25, "propensity_floor": 0.005, "prior_reward": 0.5, "prior_reward_default": 0.55},
+  "regression": {"window": 300, "min_samples": 150, "delta": 0.02, "z": 1.645, "max_pass_rate_drop": 0.15},
+  "feedback": {"max_weight": 0.2, "rate_limit_per_source_per_min": 120},
+  "recovery": {"max_retries": 2, "prior_order": ["a4", "a5", "a3", "a2", "a1", "a0"]},
+  "scheduler": {"max_concurrency": 8, "queue_capacity": 256, "tokens_per_minute": 5000000, "default_timeout_s": 120},
+  "mcp": {"servers": [], "tool_capabilities": {}, "max_tool_calls": 4},
+  "api": {"host": "127.0.0.1", "port": 8790, "max_body_bytes": 1048576}
+}

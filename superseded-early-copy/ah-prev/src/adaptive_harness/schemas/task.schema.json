@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adaptive-harness.local/schemas/task.schema.json",
+  "title": "HarnessTask",
+  "type": "object",
+  "required": ["task_id", "objective"],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {"type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$"},
+    "objective": {"type": "string", "minLength": 1, "maxLength": 8000},
+    "category": {"enum": ["research", "design", "implement", "analyze", "transform", "verify", "document", "coordinate", "explain", "general"]},
+    "instructions": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 4000}},
+    "constraints": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 4000}},
+    "context": {"type": "array", "maxItems": 256, "items": {"type": "string", "maxLength": 200000}},
+    "output_schema": {"type": "object"},
+    "acceptance": {"type": "object", "required": ["type"]},
+    "required_tools": {"type": "array", "maxItems": 16, "items": {"type": "string", "pattern": "^[a-z0-9_.-]{1,64}$"}},
+    "required_capabilities": {"type": "array", "maxItems": 8, "items": {"enum": ["json_output", "tool_calling", "vision", "long_context"]}},
+    "token_budget": {"type": "integer", "minimum": 1},
+    "difficulty_hint": {"type": "number", "minimum": 0, "maximum": 1},
+    "metadata": {"type": "object", "maxProperties": 32, "additionalProperties": {"type": "string", "maxLength": 512}}
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adaptive-harness.local/schemas/policy.schema.json",
+  "title": "PolicySnapshot",
+  "type": "object",
+  "required": ["policy_schema", "version", "parent_version", "algorithm", "feature_version", "dimension", "alpha", "epsilon", "arm_registry_sha256", "objective_sha256", "arms", "training", "created_at"],
+  "additionalProperties": false,
+  "properties": {
+    "policy_schema": {"const": "ah-policy/1.0.0"},
+    "version": {"type": "integer", "minimum": 1},
+    "parent_version": {"type": ["integer", "null"], "minimum": 1},
+    "algorithm": {"const": "discounted_linucb_epsilon_greedy"},
+    "feature_version": {"type": "string"},
+    "dimension": {"type": "integer", "minimum": 1, "maximum": 256},
+    "alpha": {"type": "number", "minimum": 0},
+    "epsilon": {"type": "number", "minimum": 0, "maximum": 1},
+    "arm_registry_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "objective_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "arms": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["theta", "a_inv", "n_eff"],
+        "additionalProperties": false,
+        "properties": {
+          "theta": {"type": "array", "items": {"type": "number"}},
+          "a_inv": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
+          "n_eff": {"type": "number", "minimum": 0}
+        }
+      }
+    },
+    "training": {"type": "object"},
+    "created_at": {"type": "string"}
+  }
+}

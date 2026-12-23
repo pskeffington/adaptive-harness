@@ -1,0 +1,4 @@
+import json,sys,glob
+for f in sys.argv[1:]:
+    d=json.load(open(f)); print("==",f.split("/")[-1],"offline",round(d["offline"]["cost_usd"],1),"shadow",round(d["shadow"]["cost_usd"],1),"USD; adaptive",round(d["segments"]["all"]["adaptive"]["cost_usd"]*8000,1),"default",round(d["segments"]["all"]["default"]["cost_usd"]*8000,1),"exp share",round(d["live_experiment_share"],3),"step p95",round(d["controller_step_p95_ms"],1))
+    for e in d["events"]: print("  ",e["at"],e["action"],{k:(round(v,4) if isinstance(v,float) else v) for k,v in e.items() if k in ("reason","version","arm","degraded","dependence","quality_gap","evidence","look","quality_difference:standard","quality_se:standard","reward_difference","reward_se","screened_reward","screened_quality","quality_weight","fallback_quality","previous_reference_quality")})
