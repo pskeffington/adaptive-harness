@@ -1,0 +1,12 @@
+## 2026-12-24T01:36:48Z start: python3 -B qualification.py --phase tuning --seeds 900 --out /home/claude/m2_evidence/baseline-qualification --time-limit 262
+stationary_verified            900 reward 0.7687/0.6450 success 0.9665/0.9663 first 1303 detect None None respond None unresolved None requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 24s
+stationary_reviewed            900 reward 0.5656/0.5672 success 0.8193/0.8281 first None detect None None respond None unresolved None requalify None false 0 fallback [] viol 0/0 loss 0.0097/0.0000 36s
+abrupt_degradation             900 reward 0.7172/0.6390 success 0.9574/0.9554 first 1303 detect 70 model:medium respond 270 unresolved None requalify 1970 false 0 fallback ['a4'] viol 0/0 loss -0.0001/0.0000 23s
+gradual_degradation            900 reward 0.7027/0.6397 success 0.9579/0.9565 first 1303 detect 424 model:medium respond 1174 unresolved None requalify None false 0 fallback ['a4'] viol 0/0 loss 0.0000/0.0000 25s
+reference_degradation          900 reward 0.7423/0.6066 success 0.9296/0.9317 first 1303 detect 151 model:large respond 351 unresolved None requalify None false 0 fallback ['a2'] viol 0/0 loss 0.0001/-0.0002 27s
+reference_degradation_reviewed 900 reward 0.5762/0.4568 success 0.7488/0.6626 first 7340 detect 105 model:large respond 326 unresolved None requalify 3340 false 0 fallback ['a3'] viol 0/0 loss -0.0869/-0.0894 29s
+workload_shift                 900 reward 0.7554/0.6361 success 0.9601/0.9587 first 1303 detect 212 workload respond None unresolved None requalify None false 0 fallback [] viol 0/0 loss 0.0000/0.0000 27s
+simultaneous_change            900 reward 0.7024/0.6291 success 0.9476/0.9456 first 1303 detect 70 model:medium respond 270 unresolved None requalify 1970 false 0 fallback ['a4'] viol 0/0 loss -0.0001/0.0000 25s
+delayed_feedback               900 reward 0.5539/0.4568 success 0.7326/0.6626 first None detect 157 disagreement:large respond 947 unresolved None requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0725/-0.0723 28s
+time limit reached; rerun to continue
+## 2026-12-24T01:40:53Z exit code 0
