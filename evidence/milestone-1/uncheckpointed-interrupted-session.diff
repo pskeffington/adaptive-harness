@@ -1,0 +1,432 @@
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/config/qwen.example.json adaptive-harness/config/qwen.example.json
+--- baselines/development-v0.4.0/config/qwen.example.json	2026-12-23 21:28:56.000000000 +0000
++++ adaptive-harness/config/qwen.example.json	2026-12-24 00:10:55.137686342 +0000
+@@ -142,5 +142,5 @@
+       "learning_rate": 0.25,
+       "qualification_rate": 1.0,
+-      "monitor_rate": 0.05,
++      "monitor_rate": 0.03,
+       "token_capacity": 3000000,
+       "token_accrual": 0.5,
+@@ -181,5 +181,6 @@
+     "overdue_fraction": 0.5,
+     "blind_limit_tasks": 1000,
+-    "sentinel_rate": 0.05,
++    "sentinel_rate": 0.1,
++    "stale_watch_rate": 0.5,
+     "sentinel_token_capacity": 600000,
+     "sentinel_token_accrual": 0.4,
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/config/simulation.json adaptive-harness/config/simulation.json
+--- baselines/development-v0.4.0/config/simulation.json	2026-12-23 21:28:56.000000000 +0000
++++ adaptive-harness/config/simulation.json	2026-12-24 00:10:55.137465589 +0000
+@@ -164,5 +164,5 @@
+       "learning_rate": 0.5,
+       "qualification_rate": 1.0,
+-      "monitor_rate": 0.05,
++      "monitor_rate": 0.03,
+       "token_capacity": 3000000,
+       "token_accrual": 0.5,
+@@ -203,5 +203,6 @@
+     "overdue_fraction": 0.5,
+     "blind_limit_tasks": 1000,
+-    "sentinel_rate": 0.05,
++    "sentinel_rate": 0.1,
++    "stale_watch_rate": 0.5,
+     "sentinel_token_capacity": 600000,
+     "sentinel_token_accrual": 0.4,
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/deploy/k8s/harness.json adaptive-harness/deploy/k8s/harness.json
+--- baselines/development-v0.4.0/deploy/k8s/harness.json	2026-12-23 21:28:56.000000000 +0000
++++ adaptive-harness/deploy/k8s/harness.json	2026-12-24 00:10:55.137838668 +0000
+@@ -142,5 +142,5 @@
+       "learning_rate": 0.25,
+       "qualification_rate": 1.0,
+-      "monitor_rate": 0.05,
++      "monitor_rate": 0.03,
+       "token_capacity": 3000000,
+       "token_accrual": 0.5,
+@@ -181,5 +181,6 @@
+     "overdue_fraction": 0.5,
+     "blind_limit_tasks": 1000,
+-    "sentinel_rate": 0.05,
++    "sentinel_rate": 0.1,
++    "stale_watch_rate": 0.5,
+     "sentinel_token_capacity": 600000,
+     "sentinel_token_accrual": 0.4,
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/src/adaptive_harness/__init__.py adaptive-harness/src/adaptive_harness/__init__.py
+--- baselines/development-v0.4.0/src/adaptive_harness/__init__.py	2026-12-23 21:28:56.000000000 +0000
++++ adaptive-harness/src/adaptive_harness/__init__.py	2026-12-24 00:10:55.134317698 +0000
+@@ -1 +1 @@
+-__version__ = "0.4.0-dev"
++__version__ = "0.5.0-dev"
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/src/adaptive_harness/api.py adaptive-harness/src/adaptive_harness/api.py
+--- baselines/development-v0.4.0/src/adaptive_harness/api.py	2026-12-23 20:21:31.000000000 +0000
++++ adaptive-harness/src/adaptive_harness/api.py	2026-12-24 00:10:55.138155589 +0000
+@@ -146,5 +146,5 @@
+             "/health": lambda: {"status": "ok", "service": "adaptive-harness", "version": __version__}, "/openapi.json": lambda: self.document,
+             "/metrics": lambda: self.runtime.metrics.render().encode("utf-8"), "/v1/tasks": lambda: self.run_task(body), "/v1/feedback": lambda: self.feedback(body),
+-            "/v1/reviews": lambda: {"reviews": self.runtime.store.pending_reviews(REVIEW_PAGE)}, "/v1/policy": self.policy, "/v1/policy/candidates": lambda: self.submit_candidate(body),
++            "/v1/reviews": lambda: {"reviews": self.runtime.store.pending_reviews(REVIEW_PAGE)}, "/v1/policy": self.policy, "/v1/policy/diagnostics": self.runtime.controller.diagnostics, "/v1/policy/candidates": lambda: self.submit_candidate(body),
+             "/v1/policy/examinations": lambda: self.examine(body), "/v1/policy/fallback": lambda: self.fall_back(body), "/v1/controller/step": self.runtime.controller.step,
+         }
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/src/adaptive_harness/controller.py adaptive-harness/src/adaptive_harness/controller.py
+--- baselines/development-v0.4.0/src/adaptive_harness/controller.py	2026-12-23 21:31:03.000000000 +0000
++++ adaptive-harness/src/adaptive_harness/controller.py	2026-12-24 00:10:55.136116417 +0000
+@@ -26,4 +26,5 @@
+ UNPROMPTED_FACTOR = 1.5
+ COVERAGE_FLOOR = 0.25
++LABEL_FREE = frozenset({"disagreement", "convergence"})
+ OPERATIONAL_Z = 3.5
+ SMALL_SAMPLE_PENALTY = math.log(20.0)
+@@ -44,4 +45,5 @@
+     sentinel_rate: float
+     contained: bool
++    representatives: tuple = ()
+ 
+ 
+@@ -54,4 +56,6 @@
+         self.models = {arm_id: arm.model for arm_id, arm in config.arms.items()}
+         self.model_pairs = list(combinations(sorted(set(self.models.values())), 2))
++        ranked = sorted(config.arms, key=config.recovery["prior_order"].index)
++        self.representatives = {model: next(arm for arm in ranked if self.models[arm] == model) for model in sorted(set(self.models.values()))}
+         self.rules = Rules({arm: index for index, arm in enumerate(config.recovery["prior_order"])}, self.models, 1 + config.recovery["max_retries"], self.objective)
+         self.lock = threading.RLock()
+@@ -121,12 +125,27 @@
+         self.inbox.append((record, answers, arrival))
+ 
+-    def _known(self, record) -> bool:
+-        arm = self.config.arms.get(record["arm_id"])
+-        return arm is not None and arm.sha256 == record["arm_sha256"] and record["feature_version"] == FEATURE_VERSION and set(record["eligible"]) <= set(self.config.arms)
++    def _current(self, arm_id: str, fingerprint) -> bool:
++        arm = self.config.arms.get(arm_id)
++        return arm is not None and arm.sha256 == fingerprint
++
++    def _usable_attempts(self, record) -> list:
++        if record["feature_version"] != FEATURE_VERSION:
++            return []
++        usable = []
++        for index, attempt in enumerate(record["trajectory"]):
++            fingerprint = attempt.get("arm_sha256", record["arm_sha256"] if index == 0 else None)
++            if self._current(attempt["arm_id"], fingerprint):
++                usable.append(attempt)
++        return usable
+ 
+     def _ingest(self, record, answers=(), arrival: int = 0, replayed: bool = False) -> None:
+         self.state["position"] = max(self.state["position"], record["seq"])
+-        if not self._known(record):
++        attempts = self._usable_attempts(record)
++        if len(attempts) < len(record["trajectory"]):
++            self.metrics.inc("ah_incompatible_attempts_total", len(record["trajectory"]) - len(attempts))
++        eligible = tuple(arm for arm in record["eligible"] if arm in self.config.arms)
++        if not attempts or not eligible:
+             return
++        intact = len(attempts) == len(record["trajectory"])
+         if record["experience_id"] in self.index:
+             self.metrics.inc("ah_duplicate_observations_total")
+@@ -138,10 +157,10 @@
+             verifiable = features[ACCEPTANCE_INDEX] == 1.0 and record["quality_signal"] == "semantic"
+             group = Group(record["seq"], record["plan"], bool(record["sentinel"]), record["workload_class"], sparse(features), memory_key(features), record["task_signature"],
+-                          tuple(record["eligible"]), record["policy_version"], record["candidate_version"], self.rules, verifiable, ordinal=record["ordinal"])
++                          eligible, record["policy_version"], record["candidate_version"], self.rules, verifiable, ordinal=record["ordinal"])
+             self.groups[record["group_id"]] = group
+             self._evict()
+         group.cache.clear()
+         fresh = []
+-        for attempt in record["trajectory"]:
++        for attempt in attempts:
+             if attempt["arm_id"] not in group.singles:
+                 single = Single(attempt["arm_id"], record["seq"], attempt["passed"], attempt["score"], attempt["error_class"], attempt["metrics"], attempt["output_sha256"])
+@@ -149,5 +168,5 @@
+                 fresh.append(single)
+         best = max(range(len(record["trajectory"])), key=lambda index: (record["trajectory"][index]["passed"], record["trajectory"][index]["score"] or 0.0, index))
+-        self.index[record["experience_id"]] = (group, record["trajectory"][best]["arm_id"])
++        self.index[record["experience_id"]] = (group, record["trajectory"][best]["arm_id"], tuple(attempt["arm_id"] for attempt in attempts), intact)
+         if delivered:
+             group.purpose, group.delivered_arm, group.delivered_sequence = record["purpose"], record["arm_id"], tuple(record["sequence"])
+@@ -156,5 +175,5 @@
+                 self.feedback_monitor.expect(record["experience_id"], record["created_ts"])
+             if not replayed and record["workload_class"] in self.adjustable:
+-                self.state["coverage"] = [*self.state["coverage"], int(group.full)][-self.config.monitoring["coverage_window"]:]
++                self.state["coverage"] = [*self.state["coverage"], int(group.watched)][-self.config.monitoring["coverage_window"]:]
+         if live:
+             if delivered:
+@@ -163,5 +182,5 @@
+             for single in fresh:
+                 self._watch_operations(group, single)
+-            if group.full and group.observed and not group.compared:
++            if self._comparable(group) and not group.compared:
+                 self._compare_outputs(group, record["seq"])
+         self._judge(record, answers, arrival, live)
+@@ -173,11 +192,11 @@
+ 
+     def _unindex(self, removed: set) -> None:
+-        for key in [key for key, (group, _) in self.index.items() if id(group) in removed]:
++        for key in [key for key, entry in self.index.items() if id(entry[0]) in removed]:
+             del self.index[key]
+ 
+     def _judge(self, record, answers, arrival: int, live: bool) -> None:
+-        group, answer = self.index[record["experience_id"]]
++        group, answer, current, intact = self.index[record["experience_id"]]
+         semantic, fresh = record["quality_signal"] == "semantic", []
+-        for arm in {attempt["arm_id"] for attempt in record["trajectory"]} if semantic else {answer}:
++        for arm in current if semantic else {answer} & set(current):
+             single = group.singles[arm]
+             recorded = record["quality"] if semantic and arm == answer else 0.0
+@@ -191,5 +210,5 @@
+             for single in fresh:
+                 self._watch(group, single.arm, f"model:{self.models[single.arm]}", single.gate_quality if single.error_class is None or single.score is not None else 0.0, "first_pass", record["seq"])
+-            if record["stage"] in ("production", "canary"):
++            if record["stage"] in ("production", "canary") and intact:
+                 evidence = assess(record, answers, self.objective, self.config.feedback)
+                 self._watch(group, record["arm_id"], "success", evidence.gate_quality, "quality", record["seq"])
+@@ -224,12 +243,13 @@
+             self.monitors[f"convergence:{first}~{second}"].add(1.0 - share, 1.0, seq)
+ 
++    def _comparable(self, group) -> bool:
++        return group.watched and all(arm in group.singles for arm in self.representatives.values() if arm in group.eligible)
++
+     def _agreement(self, group) -> dict:
+-        digests, shares = {}, {}
+-        for arm, single in group.singles.items():
+-            digests.setdefault(self.models[arm], []).append(single.digest)
++        shares = {}
+         for first, second in self.model_pairs:
+-            if first in digests and second in digests:
+-                matches = [left is not None and left == right for left in digests[first] for right in digests[second]]
+-                shares[first, second] = sum(matches) / len(matches)
++            left, right = (group.singles.get(self.representatives[model]) for model in (first, second))
++            if left is not None and right is not None:
++                shares[first, second] = float(left.digest is not None and left.digest == right.digest)
+         return shares
+ 
+@@ -250,5 +270,5 @@
+             return
+         for group in self.groups.values():
+-            if group.counted or group.active_version != active.version or group.purpose != "policy" or not (group.full or group.plan == "qualify"):
++            if group.counted or group.active_version != active.version or group.purpose != "policy" or not (group.watched or group.plan == "qualify"):
+                 continue
+             delivered, reference = group.judged(group.delivered_arm, group.delivered_sequence), group.judged(active.reference_arm)
+@@ -323,4 +343,6 @@
+         if self.workload.alarmed:
+             alarms.append("workload")
++        if self.stale and self.state["unresolved"] is not None:
++            alarms = [name for name in alarms if name.split(":")[0] not in LABEL_FREE]
+         if alarms:
+             return self._suspect(alarms)
+@@ -361,5 +383,5 @@
+                 "active": {"version": view.active.version, "kind": view.active.kind, "reference_arm": view.active.reference_arm, "certified_loss": view.active.certificate},
+                 "candidate": None if candidate is None else {"version": candidate.version, "stage": view.stage, "certified_loss": candidate.certificate},
+-                "live_exploration_rate": plan.exploration_rate, "canary_share": plan.canary_share, "shadow": {"mode": plan.shadow_mode, "rate": plan.shadow_rate},
++                "live_exploration_rate": plan.exploration_rate, "exploration": {"eligible_rate": self._exploration_rate(), "published_rate": plan.exploration_rate, "suppressed_by": self._suppression(view.stage)}, "canary_share": plan.canary_share, "shadow": {"mode": plan.shadow_mode, "rate": plan.shadow_rate},
+                 "permitted_degradation": self.classes.margins, "examination": self.state["examination"], "contained": self.state["contained"], "unresolved": self.state["unresolved"],
+                 "sentinel": {"rate": plan.sentinel_rate, "coverage": sum(self.state["coverage"]) / max(1, len(self.state["coverage"])), "gap": self.monitoring_gap, "diverging_models": self._diverging_models()}, "feedback": {
+@@ -467,5 +489,5 @@
+ 
+     def _leave_unresolved(self, view, examination, elapsed: int, cause: str) -> dict:
+-        groups = [group for group in self.groups.values() if group.full and group.plan != "offline" and group.seq > examination["seq"] and group.observed]
++        groups = [group for group in self.groups.values() if group.plan != "offline" and group.seq > examination["seq"] and self._comparable(group)]
+         shares = {}
+         for group in groups:
+@@ -545,5 +567,5 @@
+         self.state.update(baseline=fitted, monitor_start=self.position)
+         self._new_monitors()
+-        for group in [group for group in self.groups.values() if group.full and group.observed][-AGREEMENT_REFERENCE:]:
++        for group in [group for group in self.groups.values() if self._comparable(group)][-AGREEMENT_REFERENCE:]:
+             self._compare_outputs(group, self.position)
+ 
+@@ -749,17 +771,39 @@
+         return rate
+ 
++    def _suppression(self, stage: str):
++        reasons = (("examination", self.state["examination"] is not None), ("unresolved", self.state["unresolved"] is not None), ("feedback_overdue", self.stale),
++                   ("monitoring_gap", self.monitoring_gap), ("canary", stage == "canary"), ("cooldown", self.live < self.state["exploration_from"]), ("learning_disabled", not self.capabilities["routing"]))
++        return next((name for name, applies in reasons if applies), None)
++
+     def _publish(self) -> None:
+         view, shadow = self.registry.view(), self.config.stages["shadow"]
+-        rate, share = self._exploration_rate(), 0.0
++        rate, share, watching = 0.0 if view.stage == "canary" else self._exploration_rate(), 0.0, self.config.monitoring["sentinel_rate"]
+         if self.state["examination"] is not None:
+             mode, sampling = "examine", 1.0
++        elif self.stale:
++            mode, sampling = "watch", self.config.monitoring["stale_watch_rate"]
++        elif not self.capabilities["routing"]:
++            mode, sampling = "none", 0.0
+         elif view.stage == "shadow":
+             mode, sampling = "qualify", shadow["qualification_rate"]
+         elif view.stage == "canary":
+-            mode, sampling, rate, share = "canary", 1.0, 0.0, 0.0 if self.stale else self.config.stages["canary"]["share"]
++            mode, sampling, share = "canary", 1.0, self.config.stages["canary"]["share"]
+         else:
+-            searching = self.stale or view.active.kind == "fixed" and len(self._full_groups()) < self._learning_target()
+-            mode, sampling = ("learn", shadow["learning_rate"] if searching else shadow["monitor_rate"]) if self.capabilities["routing"] else ("none", 0.0)
+-        self.plan = ControlPlan(view, rate, share, self.state["arm_loss"], mode, sampling, self.config.monitoring["sentinel_rate"], self.state["contained"])
++            searching = view.active.kind == "fixed" and len(self._full_groups()) < self._learning_target()
++            mode, sampling = "learn", shadow["learning_rate"] if searching else shadow["monitor_rate"]
++        self.plan = ControlPlan(view, rate, share, self.state["arm_loss"], mode, sampling, watching, self.state["contained"], tuple(self.representatives.values()))
++
++    def diagnostics(self) -> dict:
++        with self.lock:
++            since = [group for group in self.groups.values() if group.plan != "offline" and group.seq > self.state["monitor_start"]]
++            pairs = {f"{first}~{second}": sum(self.representatives[first] in group.singles and self.representatives[second] in group.singles for group in since if group.compared) for first, second in self.model_pairs}
++            return {
++                "sampling": {"mode": self.plan.shadow_mode, "rate": self.plan.shadow_rate, "sentinel_rate": self.plan.sentinel_rate, "representatives": self.representatives},
++                "groups": {plan: sum(group.plan == plan for group in since) for plan in sorted({group.plan for group in since})}, "sentinel_groups": sum(group.sentinel for group in since),
++                "comparable_groups": sum(self._comparable(group) for group in since), "pair_comparisons": pairs,
++                "detectors": {name: {"reference": monitor.count, "center": round(monitor.center, 4), "statistic": round(monitor.statistic, 4), "state": monitor.state} for name, monitor in self.monitors.items()},
++                "coverage": sum(self.state["coverage"]) / max(1, len(self.state["coverage"])), "gap": self.monitoring_gap,
++                "transitions": [{key: item[key] for key in ("version", "event", "created_at")} for item in reversed(self.store.policy_events(20))],
++            }
+ 
+ 
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/src/adaptive_harness/engine.py adaptive-harness/src/adaptive_harness/engine.py
+--- baselines/development-v0.4.0/src/adaptive_harness/engine.py	2026-12-23 21:31:03.000000000 +0000
++++ adaptive-harness/src/adaptive_harness/engine.py	2026-12-24 00:10:55.134938305 +0000
+@@ -63,5 +63,5 @@
+     def record(self) -> dict:
+         return {
+-            "arm_id": self.arm.arm_id, "model": self.arm.model, "template": self.arm.template, "compression": self.arm.compression,
++            "arm_id": self.arm.arm_id, "arm_sha256": self.arm.sha256, "model": self.arm.model, "template": self.arm.template, "compression": self.arm.compression,
+             "trigger": self.trigger, "reused": self.reused, "passed": self.passed, "score": self.score, "error_class": self.error_class,
+             "failure_class": classify_failure(self.error_class, self.signal),
+@@ -263,4 +263,5 @@
+         mode, active, candidate = plan.shadow_mode, plan.view.active, plan.view.candidate
+         every, sentinel, wanted = [(arm, ()) for arm in eligible], self._sentinel(plan, workload_class, ordinal), []
++        watched = [(arm, ()) for arm in dict.fromkeys((active.reference_arm, *plan.representatives))]
+         reference = active.reference_arm
+         if mode == "examine":
+@@ -270,8 +271,10 @@
+         elif self.classes.margins[workload_class] <= 0.0 or (self.shadow_budget.available <= 0.0 and not sentinel):
+             mode = "none"
++        elif mode != "canary" and (rng.random() >= plan.shadow_rate or self.shadow_budget.available <= 0.0):
++            mode = "none"
++        elif mode == "watch":
++            wanted = watched
+         elif mode == "canary":
+             mode, wanted = ("canary", [(reference, ())]) if decision.stage == "canary" else ("none", [])
+-        elif rng.random() >= plan.shadow_rate or self.shadow_budget.available <= 0.0:
+-            mode = "none"
+         elif mode == "learn":
+             wanted = every
+@@ -279,5 +282,5 @@
+             trial = candidate.choose(view, eligible)
+             wanted = [(reference, ()), (greedy, active.sequence(greedy)), (trial, candidate.sequence(trial))]
+-        wanted = [*wanted, *(every if sentinel else ())]
++        wanted = [*wanted, *(watched if sentinel else ())]
+         return mode, sentinel, [item for index, item in enumerate(wanted) if item[0] in eligible and item != delivered and item not in wanted[:index]]
+ 
+@@ -368,5 +371,5 @@
+             attempts.append(attempt)
+             if index > 0 and learning and not attempt.reused:
+-                self.store.add_recovery(trigger, arm_id, attempt.passed)
++                self.store.add_recovery(trigger, f"{arm_id}@{attempt.arm.sha256[:12]}", attempt.passed)
+             if attempt.passed or attempt.error_class in TERMINAL_FAILURES:
+                 break
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/src/adaptive_harness/evidence.py adaptive-harness/src/adaptive_harness/evidence.py
+--- baselines/development-v0.4.0/src/adaptive_harness/evidence.py	2026-12-23 21:28:56.000000000 +0000
++++ adaptive-harness/src/adaptive_harness/evidence.py	2026-12-24 00:10:55.135073508 +0000
+@@ -53,4 +53,5 @@
+     log_cost: float
+     attempts: int
++    path: tuple
+ 
+ 
+@@ -80,5 +81,9 @@
+     @property
+     def full(self) -> bool:
+-        return self.sentinel or self.plan in ("offline", "learn", "examine")
++        return self.plan in ("offline", "learn", "examine")
++
++    @property
++    def watched(self) -> bool:
++        return self.full or self.sentinel or self.plan == "watch"
+ 
+     @property
+@@ -143,4 +148,4 @@
+         gate_quality=answer.gate_quality, gate_reward=rules.objective.reward(answer.gate_quality, totals), gate_weight=answer.gate_weight, judged_at=answer.judged_at,
+         first_pass=opening.gate_quality if opening.error_class is None or opening.score is not None else 0.0, latency=totals["latency_ms"], cost=totals["cost_usd"], tokens=totals["tokens_in"] + totals["tokens_out"],
+-        error=float(answer.error_class not in (None, "verification_failed")), log_latency=math.log(1.0 + opening.metrics["latency_ms"]), log_cost=math.log(1e-9 + opening.metrics["cost_usd"]), attempts=len(tried),
++        error=float(answer.error_class not in (None, "verification_failed")), log_latency=math.log(1.0 + opening.metrics["latency_ms"]), log_cost=math.log(1e-9 + opening.metrics["cost_usd"]), attempts=len(tried), path=tuple(tried),
+     )
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/src/adaptive_harness/openapi.py adaptive-harness/src/adaptive_harness/openapi.py
+--- baselines/development-v0.4.0/src/adaptive_harness/openapi.py	2026-12-23 19:37:49.000000000 +0000
++++ adaptive-harness/src/adaptive_harness/openapi.py	2026-12-24 00:10:55.138014307 +0000
+@@ -16,4 +16,5 @@
+     ("GET", "/v1/reviews"): ("Outputs awaiting independent review, without strategy identity", OPERATOR, None, 200),
+     ("GET", "/v1/policy"): ("Active policy, candidate stage, limits and monitor state", CLIENT, None, 200),
++    ("GET", "/v1/policy/diagnostics"): ("Sampling coverage, detector references and statistics, and recent transitions", CLIENT, None, 200),
+     ("POST", "/v1/policy/candidates"): ("Submit a policy to the shadow stage", OPERATOR, "candidate-request", 201),
+     ("POST", "/v1/policy/examinations"): ("Suspend exploration and requalify against current traffic", OPERATOR, "operator-request", 202),
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/src/adaptive_harness/schemas/experience.schema.json adaptive-harness/src/adaptive_harness/schemas/experience.schema.json
+--- baselines/development-v0.4.0/src/adaptive_harness/schemas/experience.schema.json	2026-12-23 21:28:56.000000000 +0000
++++ adaptive-harness/src/adaptive_harness/schemas/experience.schema.json	2026-12-24 00:10:55.135542410 +0000
+@@ -87,5 +87,6 @@
+         "static",
+         "contained",
+-        "sentinel"
++        "sentinel",
++        "watch"
+       ]
+     },
+@@ -97,5 +98,6 @@
+         "qualify",
+         "canary",
+-        "examine"
++        "examine",
++        "watch"
+       ]
+     },
+@@ -273,5 +275,6 @@
+         "output_sha256",
+         "reused",
+-        "failure_class"
++        "failure_class",
++        "arm_sha256"
+       ],
+       "additionalProperties": false,
+@@ -350,4 +353,8 @@
+             "null"
+           ]
++        },
++        "arm_sha256": {
++          "type": "string",
++          "pattern": "^[0-9a-f]{64}$"
+         }
+       }
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/src/adaptive_harness/schemas/harness-config.schema.json adaptive-harness/src/adaptive_harness/schemas/harness-config.schema.json
+--- baselines/development-v0.4.0/src/adaptive_harness/schemas/harness-config.schema.json	2026-12-23 21:28:56.000000000 +0000
++++ adaptive-harness/src/adaptive_harness/schemas/harness-config.schema.json	2026-12-24 00:10:55.137034634 +0000
+@@ -462,5 +462,6 @@
+         "sentinel_token_accrual",
+         "coverage_window",
+-        "containment_alpha"
++        "containment_alpha",
++        "stale_watch_rate"
+       ],
+       "additionalProperties": false,
+@@ -544,4 +545,9 @@
+           "exclusiveMinimum": 0,
+           "maximum": 0.5
++        },
++        "stale_watch_rate": {
++          "type": "number",
++          "exclusiveMinimum": 0,
++          "maximum": 1
+         }
+       }
+diff -r -x __pycache__ -U2 baselines/development-v0.4.0/tests/regression/test_review_findings.py adaptive-harness/tests/regression/test_review_findings.py
+--- baselines/development-v0.4.0/tests/regression/test_review_findings.py	2026-12-23 21:31:39.000000000 +0000
++++ adaptive-harness/tests/regression/test_review_findings.py	2026-12-24 00:10:55.142969327 +0000
+@@ -269,5 +269,5 @@
+ 
+     def detect(self, simulation, limit=2500):
+-        simulation.runtime.world.skill_shift = {"large": -0.4}
++        simulation.runtime.world.skill_shift = {"large": -0.35}
+         changed = simulation.index
+         simulation.run(limit, until="degradation_suspected")
+@@ -299,5 +299,5 @@
+         simulation.run(300)
+         self.lost_reviews(simulation)
+-        simulation.runtime.world.skill_shift = {"medium": -0.25, "large": -0.4}
++        simulation.runtime.world.skill_shift = {"medium": -0.25, "large": -0.35}
+         changed = simulation.index
+         simulation.run(3000, until="degradation_suspected")

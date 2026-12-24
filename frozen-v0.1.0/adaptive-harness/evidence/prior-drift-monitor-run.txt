@@ -1,0 +1,4 @@
+base             shift_reviewed  reward 0.5364 before 0.5653 during 0.5075 succ-during 0.7081 promo [0, 0, 3] rb [0, 0, 0] blocks [0.557, 0.565, 0.579, 0.55, 0.564, 0.557, 0.578, 0.569, 0.568, 0.477, 0.472, 0.496, 0.496, 0.519, 0.519, 0.529, 0.525, 0.534] 52s
+   default reward 0.5593 before 0.5677 during 0.5508 succ-during 0.8092
+base             shift_verified  reward 0.7080 before 0.7477 during 0.6684 succ-during 0.9241 promo [2, 1, 3] rb [0, 0, 1] blocks [0.673, 0.73, 0.754, 0.761, 0.762, 0.76, 0.766, 0.758, 0.765, 0.669, 0.677, 0.664, 0.668, 0.666, 0.672, 0.666, 0.666, 0.668] 53s
+   default reward 0.6314 before 0.6419 during 0.6209 succ-during 0.9321

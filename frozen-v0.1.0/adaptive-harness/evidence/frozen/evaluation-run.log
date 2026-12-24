@@ -1,0 +1,102 @@
+## 2026-12-23T20:12:50Z start: python3 qualification.py --phase evaluation --seeds 100 101 102 103 104 105 106 107 108 109 --out results/evaluation --time-limit 280
+abrupt_degradation             102 reward 0.7017/0.6407 success 0.9534/0.9575 first 1579 detect 152 respond 359 recover (0, 0) requalify 2066 false 0 fallback ['a4'] viol 0/0 loss -0.0007/0.0000 23s
+gradual_degradation            102 reward 0.6933/0.6413 success 0.9559/0.9585 first 1579 detect 1140 respond 1347 recover (0, 0) requalify 3932 false 0 fallback ['a4'] viol 0/0 loss -0.0001/0.0000 26s
+reference_degradation          102 reward 0.7226/0.6034 success 0.9227/0.9260 first 1579 detect 237 respond 444 recover (0, 0) requalify None false 0 fallback ['a2'] viol 0/0 loss 0.0003/-0.0002 26s
+reference_degradation_reviewed 102 reward 0.5781/0.4581 success 0.7541/0.6650 first None detect 121 respond 343 recover (3475, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0823/-0.0945 26s
+workload_shift                 102 reward 0.7218/0.6369 success 0.9549/0.9596 first 1579 detect 197 respond None recover (0, 0) requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 26s
+simultaneous_change            102 reward 0.6858/0.6304 success 0.9437/0.9473 first 1579 detect 112 respond 319 recover (0, 0) requalify 1929 false 0 fallback ['a4'] viol 0/0 loss -0.0012/0.0000 26s
+delayed_feedback               102 reward 0.5390/0.4581 success 0.7232/0.6650 first None detect 702 respond 1505 recover (1500, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0578/-0.0655 26s
+missing_feedback               102 reward 0.4571/0.4581 success 0.6606/0.6650 first None detect None respond None recover (None, None) requalify None false 0 fallback [] viol 0/0 loss 0.0049/0.0000 26s
+stationary_verified            103 reward 0.7417/0.6427 success 0.9617/0.9643 first 1437 detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 26s
+stationary_reviewed            103 reward 0.5596/0.5617 success 0.8123/0.8203 first None detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0087/0.0000 26s
+abrupt_degradation             103 reward 0.7032/0.6356 success 0.9549/0.9515 first 1437 detect 143 respond 350 recover (0, 0) requalify 2130 false 0 fallback ['a4'] viol 0/0 loss -0.0010/0.0000 26s
+time limit reached; rerun to continue
+## 2026-12-23T20:17:13Z exit code 0
+## 2026-12-23T20:21:31Z start: python3 qualification.py --phase evaluation --seeds 100 101 102 103 104 105 106 107 108 109 --out results/evaluation --time-limit 284
+gradual_degradation            103 reward 0.7005/0.6361 success 0.9517/0.9525 first 1437 detect 1117 respond 1324 recover (0, 0) requalify 3160 false 0 fallback ['a4'] viol 0/0 loss -0.0004/0.0000 22s
+reference_degradation          103 reward 0.7279/0.6017 success 0.9249/0.9251 first 1437 detect 168 respond 375 recover (0, 0) requalify None false 0 fallback ['a2'] viol 0/0 loss 0.0001/-0.0002 28s
+reference_degradation_reviewed 103 reward 0.5675/0.4516 success 0.7404/0.6552 first None detect 85 respond 306 recover (2025, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0858/-0.0931 28s
+workload_shift                 103 reward 0.7285/0.6356 success 0.9584/0.9593 first 1437 detect 237 respond None recover (0, 0) requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 28s
+simultaneous_change            103 reward 0.6911/0.6273 success 0.9459/0.9441 first 1437 detect 113 respond 320 recover (0, 0) requalify 2058 false 0 fallback ['a4'] viol 0/0 loss -0.0014/0.0000 28s
+delayed_feedback               103 reward 0.5321/0.4516 success 0.7140/0.6552 first None detect 680 respond 1482 recover (1475, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0601/-0.0615 28s
+missing_feedback               103 reward 0.4507/0.4516 success 0.6518/0.6552 first None detect None respond None recover (None, None) requalify None false 0 fallback [] viol 0/0 loss 0.0039/0.0000 28s
+stationary_verified            104 reward 0.7402/0.6437 success 0.9630/0.9637 first 1701 detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 28s
+stationary_reviewed            104 reward 0.5645/0.5651 success 0.8174/0.8244 first None detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0097/0.0000 28s
+abrupt_degradation             104 reward 0.7012/0.6383 success 0.9566/0.9537 first 1701 detect 103 respond 310 recover (0, 0) requalify 2128 false 0 fallback ['a4'] viol 0/0 loss -0.0010/0.0000 28s
+gradual_degradation            104 reward 0.6979/0.6389 success 0.9567/0.9550 first 1701 detect 1138 respond 1345 recover (0, 0) requalify 3460 false 0 fallback ['a4'] viol 0/0 loss -0.0004/0.0000 28s
+time limit reached; rerun to continue
+## 2026-12-23T20:25:48Z exit code 0
+## 2026-12-23T20:26:47Z start: python3 qualification.py --phase evaluation --seeds 100 101 102 103 104 105 106 107 108 109 --out results/evaluation --time-limit 285
+reference_degradation          104 reward 0.7294/0.6039 success 0.9291/0.9279 first 1701 detect 223 respond 430 recover (0, 0) requalify None false 0 fallback ['a2'] viol 0/0 loss 0.0001/-0.0002 24s
+reference_degradation_reviewed 104 reward 0.5776/0.4524 success 0.7468/0.6556 first 6446 detect 132 respond 353 recover (350, None) requalify 2446 false 0 fallback ['a3'] viol 0/0 loss -0.0874/-0.0953 24s
+workload_shift                 104 reward 0.7217/0.6342 success 0.9547/0.9561 first 1701 detect 259 respond None recover (0, 0) requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 24s
+simultaneous_change            104 reward 0.6852/0.6269 success 0.9463/0.9424 first 1701 detect 103 respond 310 recover (0, 0) requalify 2085 false 0 fallback ['a4'] viol 0/0 loss -0.0014/0.0000 24s
+delayed_feedback               104 reward 0.5379/0.4524 success 0.7202/0.6556 first None detect 713 respond 1515 recover (1525, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0584/-0.0654 24s
+missing_feedback               104 reward 0.4523/0.4524 success 0.6531/0.6556 first None detect None respond None recover (None, None) requalify None false 0 fallback [] viol 0/0 loss 0.0036/0.0000 24s
+stationary_verified            105 reward 0.7385/0.6427 success 0.9624/0.9643 first 1526 detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 24s
+stationary_reviewed            105 reward 0.5811/0.5626 success 0.8111/0.8221 first 2513 detect None respond None recover None requalify None false 0 fallback [] viol 0/1 loss 0.0146/0.0000 24s
+abrupt_degradation             105 reward 0.6995/0.6371 success 0.9547/0.9539 first 1526 detect 108 respond 315 recover (0, 0) requalify 2423 false 0 fallback ['a4'] viol 0/0 loss -0.0009/0.0000 24s
+gradual_degradation            105 reward 0.7004/0.6373 success 0.9553/0.9543 first 1526 detect 1051 respond 1258 recover (0, 0) requalify 3217 false 0 fallback ['a4'] viol 0/0 loss -0.0007/0.0000 24s
+reference_degradation          105 reward 0.7263/0.6016 success 0.9251/0.9251 first 1526 detect 181 respond 388 recover (0, 0) requalify None false 0 fallback ['a2'] viol 0/0 loss 0.0001/-0.0002 26s
+reference_degradation_reviewed 105 reward 0.5812/0.4513 success 0.7454/0.6552 first 2513 detect 97 respond 319 recover (325, None) requalify 2941 false 0 fallback ['a3'] viol 0/0 loss -0.0875/-0.0936 26s
+workload_shift                 105 reward 0.7239/0.6344 success 0.9566/0.9583 first 1526 detect 216 respond None recover (0, 0) requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 26s
+time limit reached; rerun to continue
+## 2026-12-23T20:31:27Z exit code 0
+## 2026-12-23T20:33:46Z start: python3 qualification.py --phase evaluation --seeds 100 101 102 103 104 105 106 107 108 109 --out results/evaluation --time-limit 285
+simultaneous_change            105 reward 0.6849/0.6275 success 0.9457/0.9451 first 1526 detect 141 respond 348 recover (0, 0) requalify 2445 false 0 fallback ['a4'] viol 0/0 loss -0.0011/0.0000 21s
+delayed_feedback               105 reward 0.5473/0.4513 success 0.7183/0.6552 first 2513 detect 715 respond 1516 recover (1525, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0652/-0.0625 23s
+missing_feedback               105 reward 0.4606/0.4513 success 0.6541/0.6552 first 2513 detect None respond 510 recover (None, None) requalify None false 0 fallback ['a4'] viol 0/0 loss 0.0024/0.0000 23s
+stationary_verified            106 reward 0.7402/0.6462 success 0.9653/0.9659 first 1637 detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0000/0.0000 23s
+stationary_reviewed            106 reward 0.5710/0.5731 success 0.8279/0.8363 first None detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0089/0.0000 25s
+abrupt_degradation             106 reward 0.7011/0.6416 success 0.9575/0.9575 first 1637 detect 114 respond 321 recover (0, 0) requalify 2207 false 0 fallback ['a4'] viol 0/0 loss -0.0007/0.0000 25s
+gradual_degradation            106 reward 0.7014/0.6417 success 0.9584/0.9576 first 1637 detect 1049 respond 1256 recover (0, 0) requalify 3131 false 0 fallback ['a4'] viol 0/0 loss -0.0006/0.0000 25s
+reference_degradation          106 reward 0.7293/0.6068 success 0.9295/0.9309 first 1637 detect 287 respond 494 recover (0, 0) requalify None false 0 fallback ['a2'] viol 0/0 loss 0.0000/-0.0002 25s
+reference_degradation_reviewed 106 reward 0.5769/0.4591 success 0.7508/0.6654 first None detect 106 respond 329 recover (1875, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0854/-0.0915 25s
+workload_shift                 106 reward 0.7233/0.6384 success 0.9587/0.9607 first 1637 detect 289 respond None recover (0, 0) requalify None false 0 fallback [] viol 0/0 loss 0.0000/0.0000 25s
+simultaneous_change            106 reward 0.6847/0.6324 success 0.9500/0.9495 first 1637 detect 114 respond 321 recover (0, 0) requalify 2200 false 0 fallback ['a4'] viol 0/0 loss -0.0003/0.0000 25s
+delayed_feedback               106 reward 0.5383/0.4591 success 0.7209/0.6654 first None detect 717 respond 1517 recover (1525, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0576/-0.0605 26s
+time limit reached; rerun to continue
+## 2026-12-23T20:38:16Z exit code 0
+## 2026-12-23T20:38:41Z start: python3 qualification.py --phase evaluation --seeds 100 101 102 103 104 105 106 107 108 109 --out results/evaluation --time-limit 210
+missing_feedback               106 reward 0.4573/0.4591 success 0.6600/0.6654 first None detect None respond None recover (None, None) requalify None false 0 fallback [] viol 0/0 loss 0.0053/0.0000 22s
+stationary_verified            107 reward 0.7426/0.6448 success 0.9669/0.9659 first 1428 detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 22s
+stationary_reviewed            107 reward 0.5679/0.5702 success 0.8254/0.8336 first None detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0091/0.0000 26s
+abrupt_degradation             107 reward 0.7017/0.6396 success 0.9545/0.9566 first 1428 detect 87 respond 294 recover (0, 0) requalify 2299 false 0 fallback ['a4'] viol 0/0 loss -0.0009/0.0000 26s
+gradual_degradation            107 reward 0.7005/0.6406 success 0.9575/0.9585 first 1428 detect 991 respond 1198 recover (0, 0) requalify 3307 false 0 fallback ['a4'] viol 0/0 loss -0.0003/0.0000 26s
+reference_degradation          107 reward 0.7210/0.6028 success 0.9261/0.9267 first 1428 detect 197 respond 404 recover (0, 0) requalify 2413 false 0 fallback ['a3'] viol 0/0 loss 0.0000/-0.0002 26s
+reference_degradation_reviewed 107 reward 0.5707/0.4525 success 0.7425/0.6569 first 7848 detect 67 respond 290 recover (300, None) requalify 3848 false 0 fallback ['a3'] viol 0/0 loss -0.0869/-0.0902 26s
+workload_shift                 107 reward 0.7255/0.6351 success 0.9594/0.9577 first 1428 detect 242 respond None recover (0, 0) requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 26s
+simultaneous_change            107 reward 0.6863/0.6286 success 0.9455/0.9457 first 1428 detect 117 respond 324 recover (0, 0) requalify 2373 false 0 fallback ['a4'] viol 0/0 loss -0.0012/0.0000 26s
+time limit reached; rerun to continue
+## 2026-12-23T20:42:05Z exit code 0
+## 2026-12-23T20:43:46Z start: python3 qualification.py --phase evaluation --seeds 100 101 102 103 104 105 106 107 108 109 --out results/evaluation --time-limit 110
+delayed_feedback               107 reward 0.5352/0.4525 success 0.7165/0.6569 first None detect 638 respond 1439 recover (1450, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0604/-0.0601 26s
+missing_feedback               107 reward 0.4519/0.4525 success 0.6535/0.6569 first None detect None respond None recover (None, None) requalify None false 0 fallback [] viol 0/0 loss 0.0046/0.0000 26s
+stationary_verified            108 reward 0.7414/0.6449 success 0.9651/0.9667 first 1531 detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 26s
+stationary_reviewed            108 reward 0.5756/0.5671 success 0.8184/0.8287 first 4383 detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0101/0.0000 26s
+time limit reached; rerun to continue
+## 2026-12-23T20:45:21Z exit code 0
+## 2026-12-23T21:04:15Z start: python3 qualification.py --phase evaluation --seeds 100 101 102 103 104 105 106 107 108 109 --out results/evaluation --time-limit 270
+abrupt_degradation             108 reward 0.7036/0.6400 success 0.9567/0.9577 first 1531 detect 134 respond 341 recover (0, 0) requalify 2167 false 0 fallback ['a4'] viol 0/0 loss -0.0005/0.0000 20s
+gradual_degradation            108 reward 0.7045/0.6404 success 0.9577/0.9584 first 1531 detect 887 respond 1094 recover (0, 0) requalify 2905 false 0 fallback ['a4'] viol 0/0 loss -0.0009/0.0000 22s
+reference_degradation          108 reward 0.7263/0.6026 success 0.9269/0.9256 first 1531 detect 169 respond 376 recover (0, 0) requalify None false 0 fallback ['a2'] viol 0/0 loss 0.0000/-0.0002 26s
+reference_degradation_reviewed 108 reward 0.5727/0.4544 success 0.7476/0.6593 first None detect 134 respond 356 recover (2425, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0851/-0.0918 26s
+workload_shift                 108 reward 0.7251/0.6364 success 0.9569/0.9600 first 1531 detect 242 respond None recover (0, 0) requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 26s
+simultaneous_change            108 reward 0.6902/0.6303 success 0.9495/0.9487 first 1531 detect 134 respond 341 recover (0, 0) requalify 2158 false 0 fallback ['a4'] viol 0/0 loss -0.0010/0.0000 26s
+delayed_feedback               108 reward 0.5355/0.4544 success 0.7186/0.6593 first None detect 700 respond 1500 recover (1500, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0603/-0.0612 26s
+missing_feedback               108 reward 0.4534/0.4544 success 0.6555/0.6593 first None detect None respond None recover (None, None) requalify None false 0 fallback [] viol 0/0 loss 0.0040/0.0000 26s
+stationary_verified            109 reward 0.7403/0.6435 success 0.9660/0.9656 first 1732 detect None respond None recover None requalify None false 0 fallback [] viol 0/0 loss 0.0001/0.0000 26s
+stationary_reviewed            109 reward 0.5663/0.5619 success 0.8141/0.8210 first 6212 detect None respond None recover None requalify None false 0 fallback [] viol 0/1 loss 0.0089/0.0000 26s
+abrupt_degradation             109 reward 0.6980/0.6377 success 0.9563/0.9549 first 1732 detect 120 respond 327 recover (0, 0) requalify 2217 false 0 fallback ['a4'] viol 0/0 loss -0.0007/0.0000 26s
+gradual_degradation            109 reward 0.6948/0.6384 success 0.9571/0.9561 first 1732 detect 830 respond 1037 recover (0, 0) requalify 2929 false 0 fallback ['a4'] viol 0/0 loss 0.0000/0.0000 26s
+time limit reached; rerun to continue
+## 2026-12-23T21:08:38Z exit code 0
+## 2026-12-23T21:08:59Z start: python3 qualification.py --phase evaluation --seeds 100 101 102 103 104 105 106 107 108 109 --out results/evaluation --time-limit 240
+reference_degradation          109 reward 0.7239/0.6016 success 0.9266/0.9253 first 1732 detect 220 respond 427 recover (0, 0) requalify None false 0 fallback ['a2'] viol 0/0 loss -0.0000/-0.0002 24s
+reference_degradation_reviewed 109 reward 0.5735/0.4505 success 0.7446/0.6540 first 6268 detect 123 respond 344 recover (3600, None) requalify 2268 false 0 fallback ['a3'] viol 0/0 loss -0.0869/-0.0928 24s
+workload_shift                 109 reward 0.7222/0.6345 success 0.9547/0.9580 first 1732 detect 185 respond None recover (0, 0) requalify None false 0 fallback [] viol 0/0 loss 0.0000/0.0000 24s
+simultaneous_change            109 reward 0.6811/0.6275 success 0.9444/0.9450 first 1732 detect 185 respond 392 recover (0, 0) requalify 2273 false 0 fallback ['a4'] viol 0/0 loss -0.0008/0.0000 24s
+delayed_feedback               109 reward 0.5317/0.4505 success 0.7149/0.6540 first None detect 683 respond 1485 recover (1500, None) requalify None false 0 fallback ['a3'] viol 0/0 loss -0.0593/-0.0665 24s
+missing_feedback               109 reward 0.4487/0.4505 success 0.6500/0.6540 first None detect None respond None recover (None, None) requalify None false 0 fallback [] viol 0/0 loss 0.0036/0.0000 26s
+complete
+## 2026-12-23T21:11:19Z exit code 0

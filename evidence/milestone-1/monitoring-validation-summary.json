@@ -1,0 +1,179 @@
+{
+  "protocol": {
+    "purpose": "Validation of missing-feedback monitoring for milestone 1 of v0.5.0",
+    "declared_at": "2026-12-24T01:10:18+00:00",
+    "source_sha256": "883a7cdb481c34af3fa0b65e9a70462c002e77117cd063ab3b375066b47c57a5",
+    "config_sha256": "e9389616890394090fc43bc9a5d39f2ec60bf3e548c431aaa298ae97364ba203",
+    "development_seeds": [
+      900,
+      901,
+      902,
+      903,
+      904,
+      910,
+      911,
+      912,
+      913,
+      914
+    ],
+    "validation_seeds": [
+      920,
+      921,
+      922,
+      923,
+      924
+    ],
+    "stages": [
+      "normal",
+      "qualification",
+      "canary",
+      "after_promotion",
+      "requalification",
+      "delayed_reviews",
+      "after_retirement"
+    ],
+    "task_limit": 3000,
+    "skill_shift_of_the_large_model": -0.35,
+    "criteria": {
+      "detection": "every degraded run raises an alarm within the task limit",
+      "false_alarms": "no more than 5% of control runs raise an alarm within the task limit",
+      "critical_protection": "no critical task receives exploration or canary traffic",
+      "integrity": "every run ends with a valid experience hash chain"
+    },
+    "note": "Seeds 910-914 were fresh when first used, then motivated a further change, so they now count as development seeds."
+  },
+  "runs": 70,
+  "stages": {
+    "normal": {
+      "reached": 10,
+      "detected": 5,
+      "degraded_runs": 5,
+      "missed_seeds": [],
+      "latency": {
+        "median": 583,
+        "minimum": 550,
+        "maximum": 703
+      },
+      "false_alarms": [],
+      "control_runs": 5,
+      "comparison_tokens_per_task": 1219,
+      "delivered_tokens_per_task": 694,
+      "comparison_cost_usd_per_task": 0.001536,
+      "delivered_cost_usd_per_task": 0.005821
+    },
+    "qualification": {
+      "reached": 10,
+      "detected": 5,
+      "degraded_runs": 5,
+      "missed_seeds": [],
+      "latency": {
+        "median": 579,
+        "minimum": 508,
+        "maximum": 760
+      },
+      "false_alarms": [],
+      "control_runs": 5,
+      "comparison_tokens_per_task": 1248,
+      "delivered_tokens_per_task": 696,
+      "comparison_cost_usd_per_task": 0.001476,
+      "delivered_cost_usd_per_task": 0.005864
+    },
+    "canary": {
+      "reached": 10,
+      "detected": 5,
+      "degraded_runs": 5,
+      "missed_seeds": [],
+      "latency": {
+        "median": 544,
+        "minimum": 437,
+        "maximum": 651
+      },
+      "false_alarms": [],
+      "control_runs": 5,
+      "comparison_tokens_per_task": 1220,
+      "delivered_tokens_per_task": 694,
+      "comparison_cost_usd_per_task": 0.001535,
+      "delivered_cost_usd_per_task": 0.005824
+    },
+    "after_promotion": {
+      "reached": 10,
+      "detected": 5,
+      "degraded_runs": 5,
+      "missed_seeds": [],
+      "latency": {
+        "median": 568,
+        "minimum": 467,
+        "maximum": 619
+      },
+      "false_alarms": [],
+      "control_runs": 5,
+      "comparison_tokens_per_task": 1283,
+      "delivered_tokens_per_task": 626,
+      "comparison_cost_usd_per_task": 0.002431,
+      "delivered_cost_usd_per_task": 0.004322
+    },
+    "requalification": {
+      "reached": 10,
+      "detected": 5,
+      "degraded_runs": 5,
+      "missed_seeds": [],
+      "latency": {
+        "median": 842,
+        "minimum": 418,
+        "maximum": 1956
+      },
+      "false_alarms": [],
+      "control_runs": 5,
+      "comparison_tokens_per_task": 1204,
+      "delivered_tokens_per_task": 697,
+      "comparison_cost_usd_per_task": 0.001264,
+      "delivered_cost_usd_per_task": 0.005842
+    },
+    "delayed_reviews": {
+      "reached": 10,
+      "detected": 5,
+      "degraded_runs": 5,
+      "missed_seeds": [],
+      "latency": {
+        "median": 208,
+        "minimum": 80,
+        "maximum": 259
+      },
+      "false_alarms": [],
+      "control_runs": 5,
+      "comparison_tokens_per_task": 1235,
+      "delivered_tokens_per_task": 697,
+      "comparison_cost_usd_per_task": 0.001367,
+      "delivered_cost_usd_per_task": 0.005862
+    },
+    "after_retirement": {
+      "reached": 10,
+      "detected": 5,
+      "degraded_runs": 5,
+      "missed_seeds": [],
+      "latency": {
+        "median": 258,
+        "minimum": 157,
+        "maximum": 382
+      },
+      "false_alarms": [],
+      "control_runs": 5,
+      "comparison_tokens_per_task": 1198,
+      "delivered_tokens_per_task": 645,
+      "comparison_cost_usd_per_task": 0.001981,
+      "delivered_cost_usd_per_task": 0.004715
+    }
+  },
+  "criteria": {
+    "detection": "PASS",
+    "false_alarms": "PASS",
+    "critical_protection": "PASS",
+    "integrity": "PASS"
+  },
+  "totals": {
+    "detected": 35,
+    "degraded_runs": 35,
+    "false_alarms": 0,
+    "control_runs": 35
+  }
+}

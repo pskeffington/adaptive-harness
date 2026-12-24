@@ -1,0 +1,9 @@
+Location: clean extraction of adaptive-harness-v0.5.0-dev-m1.zip
+Started 2026-12-24T01:18:42Z; Python 3.12.3; Node v22.24.0; OpenSSL 3.0.13; Linux 6.18.44-fc-v5705 x86_64
+Command: AQC_VALIDATOR="$PWD/../research-scripts/aqc-validator.ts" python3 -m unittest discover -s tests -t .
+.............................................................................................................................................
+----------------------------------------------------------------------
+Ran 141 tests in 154.458s
+
+OK
+Exit code: 0

@@ -1,0 +1,144 @@
+{
+  "project": "adaptive-harness",
+  "version": "0.5.0-dev",
+  "milestone": {
+    "number": 1,
+    "name": "confirmed defects",
+    "status": "COMPLETE",
+    "defects": {
+      "P0-01": "TESTED",
+      "P0-02": "VALIDATED in simulation",
+      "P1-03": "TESTED",
+      "P2-04": "TESTED"
+    }
+  },
+  "created_at": "2026-12-24T01:21:29+00:00",
+  "source_sha256": "883a7cdb481c34af3fa0b65e9a70462c002e77117cd063ab3b375066b47c57a5",
+  "config_sha256": "e9389616890394090fc43bc9a5d39f2ec60bf3e548c431aaa298ae97364ba203",
+  "based_on": {
+    "version": "0.4.0-dev",
+    "archive": "adaptive-harness-v0.4.0-development.zip",
+    "sha256": "8f4f539715aea15d385085a574542ad97377016532646eeb5fcb2455a0beb9f9"
+  },
+  "changed_files": {
+    "added": [
+      "CHANGELOG.md",
+      "bench/MONITORING_PROTOCOL.json",
+      "bench/monitoring_study.py",
+      "tests/regression/test_numerical_stability.py"
+    ],
+    "removed": [],
+    "modified": [
+      "config/qwen.example.json",
+      "config/simulation.json",
+      "deploy/k8s/harness.json",
+      "src/adaptive_harness/__init__.py",
+      "src/adaptive_harness/api.py",
+      "src/adaptive_harness/controller.py",
+      "src/adaptive_harness/engine.py",
+      "src/adaptive_harness/evidence.py",
+      "src/adaptive_harness/model.py",
+      "src/adaptive_harness/monitors.py",
+      "src/adaptive_harness/openapi.py",
+      "src/adaptive_harness/schemas/experience.schema.json",
+      "src/adaptive_harness/schemas/harness-config.schema.json",
+      "tests/recovery/test_lifecycle.py",
+      "tests/regression/test_review_findings.py",
+      "tests/security/test_security.py",
+      "tests/unit/test_learning.py"
+    ]
+  },
+  "tests": {
+    "working_tree": {
+      "tests": 141,
+      "seconds": 154.464,
+      "failed_or_errored": 0,
+      "skipped": 0,
+      "exit_code": 0
+    },
+    "extracted_copy": {
+      "tests": 141,
+      "seconds": 154.458,
+      "failed_or_errored": 0,
+      "skipped": 0,
+      "exit_code": 0
+    }
+  },
+  "validation": {
+    "criteria": {
+      "detection": "PASS",
+      "false_alarms": "PASS",
+      "critical_protection": "PASS",
+      "integrity": "PASS"
+    },
+    "totals": {
+      "detected": 35,
+      "degraded_runs": 35,
+      "false_alarms": 0,
+      "control_runs": 35
+    },
+    "seeds": [
+      920,
+      921,
+      922,
+      923,
+      924
+    ]
+  },
+  "frozen_evaluation": {
+    "runs": 100,
+    "status": "QUALIFIED in simulation"
+  },
+  "remaining_defects": [],
+  "known_limits": "see CONTINUATION.md",
+  "incomplete": [
+    "A-I learning comparison",
+    "offline strategy search",
+    "selective forgetting",
+    "computational optimization",
+    "README, AGENTS and docs",
+    "release manifest",
+    "version and Dockerfile reconciliation"
+  ],
+  "blocked": [
+    "live Qwen",
+    "live MCP",
+    "Docker",
+    "Kubernetes",
+    "Rust"
+  ],
+  "seeds_used": {
+    "frozen": [
+      100,
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109
+    ],
+    "development": [
+      900,
+      901,
+      902,
+      903,
+      904,
+      910,
+      911,
+      912,
+      913,
+      914
+    ],
+    "validation": [
+      920,
+      921,
+      922,
+      923,
+      924
+    ]
+  },
+  "next_milestone": "A-I learning comparison"
+}
