@@ -3,11 +3,13 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 from .adapters import CircuitBreaker, InferenceError, InferenceRequest
 from .canonical import sha256_hex
 from .compiler import MAX_LESSONS, compile_prompt
-from .features import FEATURE_VERSION, featurize
+from .failures import ENDPOINT_FAILURES, TERMINAL_FAILURES, classify_failure, follow
+from .features import FEATURE_VERSION, featurize, memory_key
 from .linalg import sparse
 from .memory import RecoveryMemory, lesson_text
 from .policy import utc_now
@@ -15,16 +17,22 @@ from .reward import Objective
 from .sandbox import EvaluationTimeout
 from .schema import SchemaError
 from .tools import ToolSelection, ToolUnavailable
+from .store import RECORD_VERSION
 from .text import stable_seed
 from .verify import is_pass, normalize_output, signal_of
 
-ENDPOINT_FAILURES = frozenset({"timeout", "connection", "http_5xx", "rate_limited", "invalid_response", "tls_verification"})
 BYTES_PER_MIB = 1024.0 * 1024.0
 NO_TOOLS = ToolSelection((), {})
 
 
 class NoEligibleArm(Exception):
     pass
+
+
+class ModelsUnavailable(Exception):
+    def __init__(self, retry_after_s: float):
+        super().__init__("every capable model endpoint is suspended after repeated failures")
+        self.retry_after_s = retry_after_s
 
 
 @dataclass(frozen=True)
@@ -41,6 +49,7 @@ class Attempt:
     prompt: object
     tools: tuple
     external_s: float
+    signal: str = "none"
     reused: bool = False
 
     @property
@@ -53,8 +62,9 @@ class Attempt:
 
     def record(self) -> dict:
         return {
-            "arm_id": self.arm.arm_id, "model": self.arm.model, "template": self.arm.template, "compression": self.arm.compression,
+            "arm_id": self.arm.arm_id, "arm_sha256": self.arm.sha256, "model": self.arm.model, "template": self.arm.template, "compression": self.arm.compression,
             "trigger": self.trigger, "reused": self.reused, "passed": self.passed, "score": self.score, "error_class": self.error_class,
+            "failure_class": classify_failure(self.error_class, self.signal),
             "metrics": self.metrics, "usage_basis": self.usage_basis, "context": self.prompt.context_stats, "tools": list(self.tools),
             "prompt_sha256": self.prompt.sha256, "output_sha256": sha256_hex(self.output) if self.output else None,
         }
@@ -107,6 +117,12 @@ class ExecutionResult:
                 "attempts": record["trajectory"],
             },
         }
+
+
+class TaskView(NamedTuple):
+    sx: list
+    memory_key: str
+    signature: str
 
 
 class QualityLedger:
@@ -174,6 +190,8 @@ class Engine:
         self.capacity = threading.Condition()
         self.ledger = QualityLedger(classes, config.quality["ledger_cap_tasks"], store.balances())
         self.shadow_budget = ShadowBudget(config.stages["shadow"]["token_capacity"], config.stages["shadow"]["token_accrual"])
+        self.sentinel_budget = ShadowBudget(config.monitoring["sentinel_token_capacity"], config.monitoring["sentinel_token_accrual"])
+        self.models = {arm_id: arm.model for arm_id, arm in config.arms.items()}
         self.ordinal = store.live_ordinal()
         self.ordinal_lock = threading.Lock()
         self.dispatch = lambda function, tokens: function()
@@ -187,10 +205,13 @@ class Engine:
         required = set(task.required_capabilities) | ({"tool_calling"} if task.required_tools else set())
         capable = [arm for arm in self.config.arms.values() if required <= set(self.config.models[arm.model].capabilities)]
         healthy = [arm for arm in capable if self.breakers[arm.model].allow()]
+        if capable and not healthy:
+            self.metrics.inc("ah_tasks_total", outcome="models_unavailable")
+            raise ModelsUnavailable(min(self.breakers[arm.model].retry_after() for arm in capable))
         free = [arm for arm in healthy if not self._saturated(arm.model)]
-        return [arm.arm_id for arm in (free or healthy or capable)]
+        return [arm.arm_id for arm in (free or healthy)]
 
-    def _decide(self, plan, workload_class, sx, eligible, rng) -> tuple:
+    def _decide(self, plan, workload_class, view, eligible, rng) -> tuple:
         if self.static_arm is not None:
             arm = self.static_arm if self.static_arm in eligible else self.recovery.first(eligible)
             return Decision(arm, 1.0, "static"), arm
@@ -200,13 +221,15 @@ class Engine:
             return Decision(reference, 1.0, "protected"), reference
         with ledger.lock:
             ledger.accrue(workload_class)
-            greedy, purpose = active.choose(sx, eligible) or reference, "policy"
+            greedy, purpose = active.choose(view, eligible) or reference, "policy"
             loss = active.loss_bound(workload_class)
-            if active.kind == "contextual" and not ledger.spend(workload_class, loss):
+            if plan.contained and active.kind == "contextual":
+                greedy, purpose = reference, "contained"
+            elif active.kind == "contextual" and not ledger.spend(workload_class, loss):
                 greedy, purpose = reference, "budget"
             probability = 1.0
             if plan.canary_share > 0.0 and candidate is not None:
-                trial = candidate.choose(sx, eligible)
+                trial = candidate.choose(view, eligible)
                 selected = rng.random() < plan.canary_share
                 probability = 1.0 if trial == greedy else 1.0 - plan.canary_share
                 if selected and ledger.spend(workload_class, max(0.0, candidate.loss_bound(workload_class) - loss)):
@@ -223,23 +246,43 @@ class Engine:
                     return Decision(affordable[slot], share, "exploration", "production", ledger.balances[workload_class]), greedy
             return Decision(greedy, probability, purpose, "production", ledger.balances[workload_class]), greedy
 
-    def _shadow_plan(self, task, plan, workload_class, decision, greedy, sx, eligible, rng) -> tuple:
+    def _sequence(self, plan, decision) -> tuple:
+        if self.static_arm is not None or decision.purpose in ("protected", "budget", "contained"):
+            return ()
+        owner = plan.view.candidate if decision.stage == "canary" else plan.view.active
+        return owner.sequence(decision.arm_id)
+
+    def _sentinel(self, plan, workload_class, ordinal: int) -> bool:
+        if self.classes.margins[workload_class] <= 0.0 or self.sentinel_budget.available <= 0.0:
+            return False
+        return random.Random(stable_seed(self.seed, "sentinel", ordinal)).random() < plan.sentinel_rate
+
+    def _shadow_plan(self, task, plan, workload_class, decision, delivered, greedy, view, eligible, rng, ordinal) -> tuple:
         if self.static_arm is not None or (task.required_tools and not all(self.broker.repeatable(tool) for tool in self.broker.candidates(task.required_tools))):
-            return "none", []
-        mode, others = plan.shadow_mode, [arm for arm in eligible if arm != decision.arm_id]
+            return "none", False, []
+        mode, active, candidate = plan.shadow_mode, plan.view.active, plan.view.candidate
+        every, sentinel, wanted = [(arm, ()) for arm in eligible], self._sentinel(plan, workload_class, ordinal), []
+        watched = [(arm, ()) for arm in dict.fromkeys((active.reference_arm, *plan.representatives))]
+        reference = active.reference_arm
         if mode == "examine":
-            return mode, others
-        if self.classes.margins[workload_class] <= 0.0 or self.shadow_budget.available <= 0.0:
-            return "none", []
-        reference = plan.view.active.reference_arm
-        if mode == "canary":
-            return (mode, [reference] if reference in others else []) if decision.stage == "canary" else ("none", [])
-        if rng.random() >= plan.shadow_rate:
-            return "none", []
-        if mode == "learn":
-            return mode, others
-        wanted = {reference, greedy, plan.view.candidate.choose(sx, eligible)}
-        return mode, [arm for arm in others if arm in wanted]
+            wanted = every
+        elif mode == "none":
+            wanted = []
+        elif self.classes.margins[workload_class] <= 0.0 or (self.shadow_budget.available <= 0.0 and not sentinel):
+            mode = "none"
+        elif mode != "canary" and (rng.random() >= plan.shadow_rate or self.shadow_budget.available <= 0.0):
+            mode = "none"
+        elif mode == "watch":
+            wanted = watched
+        elif mode == "canary":
+            mode, wanted = ("canary", [(reference, ())]) if decision.stage == "canary" else ("none", [])
+        elif mode == "learn":
+            wanted = every
+        else:
+            trial = candidate.choose(view, eligible)
+            wanted = [(reference, ()), (greedy, active.sequence(greedy)), (trial, candidate.sequence(trial))]
+        wanted = [*wanted, *(watched if sentinel else ())]
+        return mode, sentinel, [item for index, item in enumerate(wanted) if item[0] in eligible and item != delivered and item not in wanted[:index]]
 
     def _reserve(self, name: str, deadline) -> None:
         with self.capacity:
@@ -281,14 +324,17 @@ class Engine:
         selection = self.broker.select(task.required_tools) if task.required_tools else NO_TOOLS
         usage, tools, started = [], [], self.clock()
         output, score, message, error_class, failure_ms = "", None, "", None, 0.0
+        breaker = self.breakers[arm.model]
         try:
+            if not breaker.begin():
+                raise InferenceError("circuit_open", "the model endpoint is suspended after repeated failures", 0.0)
             output = normalize_output(self._infer(task, arm, index, prompt, selection, deadline, usage, tools), prompt.wrapped)
-            self.breakers[arm.model].record(True)
+            breaker.record(True)
         except InferenceError as error:
             error_class, message = error.error_class, str(error)
             failure_ms = error.latency_ms if error.latency_ms is not None else 0.0
-            if error_class in ENDPOINT_FAILURES:
-                self.breakers[arm.model].record(False)
+            if error_class != "circuit_open":
+                breaker.record(error_class not in ENDPOINT_FAILURES)
         external_s = self.clock() - started
         if error_class is None and task.acceptance:
             try:
@@ -309,26 +355,23 @@ class Engine:
             "tool_calls": len(tools), "memory_mib_s": memory,
         }
         basis = "estimated" if not usage or any(item.usage_basis == "estimated" for item in usage) else usage[0].usage_basis
-        return Attempt(arm, trigger, error_class is None, score, message, error_class, output, metrics, basis, prompt, tuple(tools), external_s)
+        return Attempt(arm, trigger, error_class is None, score, message, error_class, output, metrics, basis, prompt, tuple(tools), external_s, signal_of(task.acceptance))
 
-    def _next_arm(self, attempt, eligible, tried, protected):
-        candidates = [arm_id for arm_id in eligible if arm_id not in tried and self.breakers[self.config.arms[arm_id].model].allow()]
-        if attempt.error_class in ENDPOINT_FAILURES:
-            candidates = [arm_id for arm_id in candidates if self.config.arms[arm_id].model != attempt.arm.model] or candidates
-        if not candidates:
-            return None
-        return self.recovery.first(candidates) if protected else self.recovery.choose(attempt.error_class, candidates)
+    def _next_arm(self, attempt, eligible, tried, sequence):
+        candidates = [arm_id for arm_id in eligible if arm_id not in tried and self.breakers[self.models[arm_id]].allow()]
+        return follow(sequence, self.recovery.rank, candidates, attempt.error_class, attempt.arm.model, self.models)
 
-    def _run_attempts(self, task, first_arm, eligible, deadline, protected, memo) -> list:
+    def _run_attempts(self, task, first_arm, eligible, deadline, sequence, memo) -> list:
         attempts, arm_id, trigger, learning = [], first_arm, None, self.static_arm is None
+        sequence = sequence if signal_of(task.acceptance) == "semantic" else ()
         for index in range(1 + self.max_retries):
             known = memo.get(arm_id)
             attempt = replace(known, trigger=trigger, reused=True) if known else self._attempt(task, self.config.arms[arm_id], index, trigger, deadline)
             memo.setdefault(arm_id, attempt)
             attempts.append(attempt)
             if index > 0 and learning and not attempt.reused:
-                self.store.add_recovery(trigger, arm_id, attempt.passed)
-            if attempt.passed or attempt.error_class in ("verifier_error", "tool_budget_exceeded"):
+                self.store.add_recovery(trigger, f"{arm_id}@{attempt.arm.sha256[:12]}", attempt.passed)
+            if attempt.passed or attempt.error_class in TERMINAL_FAILURES:
                 break
             if any(not self.broker.repeatable(call["tool"]) for call in attempt.tools):
                 break
@@ -336,13 +379,13 @@ class Engine:
                 self.store.add_lesson(task.signature, lesson_text(attempt.message))
             if deadline is not None and time.monotonic() >= deadline:
                 break
-            arm_id = self._next_arm(attempt, eligible, [item.arm.arm_id for item in attempts], protected or not learning)
+            arm_id = self._next_arm(attempt, eligible, [item.arm.arm_id for item in attempts], sequence)
             if arm_id is None:
                 break
             trigger = attempt.error_class
         return attempts
 
-    def _record(self, task, workload_class, decision, attempts, eligible, features, view, group_id, plan_name, ordinal, signal=None, quality=None) -> tuple:
+    def _record(self, task, workload_class, decision, attempts, eligible, features, view, group_id, plan_name, ordinal, sequence=(), sentinel=False, signal=None, quality=None) -> tuple:
         best = max(enumerate(attempts), key=lambda pair: (pair[1].passed, -1.0 if pair[1].score is None else pair[1].score, pair[0]))[1]
         metrics = _combine([item.metrics for item in attempts])
         if signal is None:
@@ -355,7 +398,7 @@ class Engine:
             "arm_sha256": attempts[0].arm.sha256, "propensity": decision.propensity, "eligible": eligible, "features": features, "feature_version": FEATURE_VERSION,
             "quality_signal": signal, "quality": quality, "passed": best.passed, "first_passed": attempts[0].passed if len(attempts) > 1 or signal != "semantic" else quality >= 1.0,
             "error_class": best.error_class, "reward": None if quality is None else self.objective.reward(quality, metrics), "quality_balance": decision.balance,
-            "metrics": metrics, "trajectory": [item.record() for item in attempts],
+            "metrics": metrics, "trajectory": [item.record() for item in attempts], "record_version": RECORD_VERSION, "sentinel": sentinel, "sequence": list(sequence),
         }
         seq, digest = self.store.append_experience(record)
         if self.static_arm is None and self.controller.observe({**record, "seq": seq}) and self.worker is not None:
@@ -374,49 +417,50 @@ class Engine:
             self.ordinal += 1
             ordinal = self.ordinal
         features, workload_class = featurize(task, load), self.classes.classify(task)
-        sx, rng = sparse(features), random.Random(stable_seed(self.seed, "decision", ordinal))
-        decision, greedy = self._decide(plan, workload_class, sx, eligible, rng)
+        view, rng = TaskView(sparse(features), memory_key(features), task.signature), random.Random(stable_seed(self.seed, "decision", ordinal))
+        decision, greedy = self._decide(plan, workload_class, view, eligible, rng)
+        sequence, memo = self._sequence(plan, decision), {}
         self.metrics.observe("ah_decision_seconds", self.clock() - started)
-        protected, memo = self.classes.margins[workload_class] <= 0.0, {}
         try:
-            attempts = self._run_attempts(task, decision.arm_id, eligible, deadline, protected, memo)
+            attempts = self._run_attempts(task, decision.arm_id, eligible, deadline, sequence, memo)
         except ToolUnavailable as error:
             self.metrics.inc("ah_tasks_total", outcome="tool_unavailable")
             raise NoEligibleArm(str(error)) from None
         group_id = self.id_factory()
-        plan_name, shadows = self._shadow_plan(task, plan, workload_class, decision, greedy, sx, eligible, rng)
-        record, digest, best = self._record(task, workload_class, decision, attempts, eligible, features, plan.view, group_id, plan_name, ordinal)
+        plan_name, sentinel, shadows = self._shadow_plan(task, plan, workload_class, decision, (decision.arm_id, sequence), greedy, view, eligible, rng, ordinal)
+        record, digest, best = self._record(task, workload_class, decision, attempts, eligible, features, plan.view, group_id, plan_name, ordinal, sequence, sentinel)
         self._report(record, attempts, self.clock() - started - sum(item.external_s for item in attempts))
         tokens = record["metrics"]["tokens_in"] + record["metrics"]["tokens_out"]
         self.shadow_budget.earn(tokens)
+        self.sentinel_budget.earn(tokens)
         if shadows:
-            context = (task, workload_class, shadows, eligible, features, plan.view, group_id, plan_name, ordinal, protected, memo)
+            context = (task, workload_class, shadows, eligible, features, plan.view, group_id, plan_name, ordinal, sentinel, memo)
             self.dispatch(lambda: self._run_shadows(*context), tokens * len(shadows))
-        return ExecutionResult(task.task_id, "succeeded" if best.passed else "failed", best.output, record, digest, tuple(shadows))
+        return ExecutionResult(task.task_id, "succeeded" if best.passed else "failed", best.output, record, digest, tuple(arm for arm, _ in shadows))
 
-    def _run_shadows(self, task, workload_class, arms, eligible, features, view, group_id, plan_name, ordinal, protected, memo) -> None:
-        for arm in arms:
-            attempts = self._run_attempts(task, arm, eligible, None, protected, memo)
-            decision = Decision(arm, 1.0, plan_name, "shadow")
-            self._record(task, workload_class, decision, attempts, eligible, features, view, group_id, plan_name, ordinal)
+    def _run_shadows(self, task, workload_class, shadows, eligible, features, view, group_id, plan_name, ordinal, sentinel, memo) -> None:
+        budget, label = (self.sentinel_budget, "sentinel") if sentinel else (self.shadow_budget, plan_name)
+        for arm, sequence in shadows:
+            attempts = self._run_attempts(task, arm, eligible, None, sequence, memo)
+            decision = Decision(arm, 1.0, plan_name if plan_name != "none" else "sentinel", "shadow")
+            self._record(task, workload_class, decision, attempts, eligible, features, view, group_id, plan_name, ordinal, sequence, sentinel)
             tokens = sum(attempt.tokens for attempt in attempts)
-            self.shadow_budget.spend(tokens)
-            self.metrics.inc("ah_shadow_cost_usd_total", sum(attempt.cost_usd for attempt in attempts), plan=plan_name)
-            self.metrics.inc("ah_shadow_tokens_total", tokens, plan=plan_name)
-            self.metrics.inc("ah_shadow_runs_total", plan=plan_name)
+            budget.spend(tokens)
+            self.metrics.inc("ah_shadow_cost_usd_total", sum(attempt.cost_usd for attempt in attempts), plan=label)
+            self.metrics.inc("ah_shadow_tokens_total", tokens, plan=label)
+            self.metrics.inc("ah_shadow_runs_total", plan=label)
 
     def run_offline(self, task, labels_only: bool = False) -> tuple:
         eligible, workload_class = self.eligible_arms(task), self.classes.classify(task)
         served = replace(task, acceptance=None) if labels_only else task
         features, group_id, memo = featurize(served), self.id_factory(), {}
-        protected = self.classes.margins[workload_class] <= 0.0
         for arm in eligible:
-            attempts, signal, quality = self._run_attempts(served, arm, eligible, None, protected, memo), None, None
+            attempts, signal, quality = self._run_attempts(served, arm, eligible, None, (), memo), None, None
             if labels_only:
                 quality = self.evaluator.verify(task.acceptance, attempts[-1].output)[0] if attempts[-1].passed else 0.0
                 signal = "semantic"
             decision = Decision(arm, 1.0, "offline", "offline")
-            self._record(served, workload_class, decision, attempts, eligible, features, self.registry.view(), group_id, "offline", 0, signal, quality)
+            self._record(served, workload_class, decision, attempts, eligible, features, self.registry.view(), group_id, "offline", 0, signal=signal, quality=quality)
         return len(eligible), sum(attempt.tokens for attempt in memo.values()), sum(attempt.cost_usd for attempt in memo.values())
 
     def _report(self, record, attempts, overhead_s) -> None:

@@ -47,7 +47,8 @@ class FeedbackService:
             if record is None:
                 raise FeedbackRejected(404, "not_found", "unknown experience")
             previous = self.store.feedback(experience_id)
-            if not self.store.add_feedback(experience_id, source, float(value)):
+            arrival = self.store.add_feedback(experience_id, source, float(value))
+            if arrival is None:
                 raise FeedbackRejected(409, "duplicate_feedback", "this source already rated the experience")
             self.store.complete_review(experience_id)
-            self.controller.revise(record, previous, previous + [(source, float(value))])
+            self.controller.revise(record, previous + [(source, float(value))], arrival)

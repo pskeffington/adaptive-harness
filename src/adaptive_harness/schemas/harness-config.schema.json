@@ -24,7 +24,7 @@
   "additionalProperties": false,
   "properties": {
     "schema_version": {
-      "const": "3.0.0"
+      "const": "5.0.0"
     },
     "models": {
       "type": "object",
@@ -178,7 +178,12 @@
         "interval_experiences",
         "refit_interval",
         "replay_groups",
-        "minimum_groups"
+        "minimum_groups",
+        "capabilities",
+        "memory_shrinkage",
+        "memory_minimum",
+        "memory_signatures",
+        "training_groups"
       ],
       "additionalProperties": false,
       "properties": {
@@ -221,6 +226,48 @@
         "minimum_groups": {
           "type": "integer",
           "minimum": 20
+        },
+        "capabilities": {
+          "type": "object",
+          "required": [
+            "routing",
+            "recovery",
+            "memory",
+            "tuning"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "routing": {
+              "type": "boolean"
+            },
+            "recovery": {
+              "type": "boolean"
+            },
+            "memory": {
+              "type": "boolean"
+            },
+            "tuning": {
+              "type": "boolean"
+            }
+          }
+        },
+        "memory_shrinkage": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "memory_minimum": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "memory_signatures": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 512
+        },
+        "training_groups": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 100000
         }
       }
     },
@@ -264,7 +311,10 @@
             "monitor_rate",
             "token_capacity",
             "token_accrual",
-            "looks"
+            "minimum_evidence",
+            "maximum_evidence",
+            "futility_from",
+            "futility_share"
           ],
           "additionalProperties": false,
           "properties": {
@@ -291,14 +341,23 @@
               "type": "number",
               "minimum": 0
             },
-            "looks": {
-              "type": "array",
-              "minItems": 1,
-              "maxItems": 10,
-              "items": {
-                "type": "integer",
-                "minimum": 20
-              }
+            "minimum_evidence": {
+              "type": "integer",
+              "minimum": 30
+            },
+            "maximum_evidence": {
+              "type": "integer",
+              "minimum": 30
+            },
+            "futility_from": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "futility_share": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
             }
           }
         },
@@ -306,8 +365,9 @@
           "type": "object",
           "required": [
             "share",
-            "evidence_tasks",
-            "max_tasks"
+            "max_tasks",
+            "minimum_evidence",
+            "maximum_evidence"
           ],
           "additionalProperties": false,
           "properties": {
@@ -316,13 +376,17 @@
               "maximum": 0.1,
               "exclusiveMinimum": 0
             },
-            "evidence_tasks": {
-              "type": "integer",
-              "minimum": 20
-            },
             "max_tasks": {
               "type": "integer",
               "minimum": 20
+            },
+            "minimum_evidence": {
+              "type": "integer",
+              "minimum": 30
+            },
+            "maximum_evidence": {
+              "type": "integer",
+              "minimum": 30
             }
           }
         }
@@ -336,8 +400,8 @@
         "latency_tolerance",
         "cost_tolerance",
         "error_tolerance",
-        "harm_z",
-        "screen_slack"
+        "screen_slack",
+        "harm_alpha"
       ],
       "additionalProperties": false,
       "properties": {
@@ -364,14 +428,15 @@
           "minimum": 0,
           "maximum": 1
         },
-        "harm_z": {
-          "type": "number",
-          "exclusiveMinimum": 0
-        },
         "screen_slack": {
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "harm_alpha": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 0.5
         }
       }
     },
@@ -391,7 +456,13 @@
         "cost_ratio",
         "expected_feedback_s",
         "overdue_fraction",
-        "blind_limit_tasks"
+        "blind_limit_tasks",
+        "sentinel_rate",
+        "sentinel_token_capacity",
+        "sentinel_token_accrual",
+        "coverage_window",
+        "containment_alpha",
+        "stale_watch_rate"
       ],
       "additionalProperties": false,
       "properties": {
@@ -451,6 +522,33 @@
         "blind_limit_tasks": {
           "type": "integer",
           "minimum": 1
+        },
+        "sentinel_rate": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "sentinel_token_capacity": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sentinel_token_accrual": {
+          "type": "number",
+          "minimum": 0
+        },
+        "coverage_window": {
+          "type": "integer",
+          "minimum": 100
+        },
+        "containment_alpha": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 0.5
+        },
+        "stale_watch_rate": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
         }
       }
     },

@@ -25,6 +25,7 @@ SUBJECTS = ("pipeline", "report", "migration", "schedule", "audit", "dashboard",
 VERBS = {"analyze": "Analyze", "implement": "Implement", "transform": "Convert", "explain": "Explain", "verify": "Verify"}
 METHODS = ("stratified", "windowed", "incremental", "bootstrapped", "partitioned")
 CRITICAL_RATE = 0.15
+SHARED_ERROR_RATE = 0.3
 DOMAINS = ("scientific", "mathematical", "biomedical", "security")
 FILLER = (
     "The {topic} team met to review open items.",
@@ -110,6 +111,10 @@ class SimulatedWorld:
         sim = spec.simulation
         return sim["latency_ms_base"] + tokens_in * sim["prefill_ms_per_token"] + tokens_out * 1000.0 / sim["tokens_per_s"]
 
+    def wrong_answer(self, task_id: str, arm_id: str, attempt: int) -> str:
+        shared = random.Random(stable_seed(self.seed, "error", task_id, arm_id, attempt)).random() < SHARED_ERROR_RATE
+        return f"WRONG-{stable_seed(task_id) if shared else stable_seed(task_id, arm_id, attempt):x}"
+
     def is_correct(self, task_id: str, output: str) -> bool:
         return self.truth[task_id].answer in output
 
@@ -168,7 +173,7 @@ class SimulatedAdapter:
         text = "\n".join(message.get("content") or "" for message in request.messages)
         tokens_in, tokens_out = approx_tokens(text), world.output_tokens(request.task_id, arm)
         correct = success < world.success_probability(request.task_id, arm, self.spec, text)
-        answer = world.truth[request.task_id].answer if correct else "ANS-unresolved"
+        answer = world.truth[request.task_id].answer if correct else world.wrong_answer(request.task_id, arm.arm_id, request.attempt_index)
         output = answer if arm.template == "direct" else json.dumps({"result": answer})
         latency = world.latency_ms(self.spec, tokens_in, tokens_out) * noise * world.latency_factor.get(self.spec.name, 1.0)
         return InferenceResult(output, tokens_in, tokens_out, latency, (), "simulated")

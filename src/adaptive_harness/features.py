@@ -17,6 +17,17 @@ FEATURE_NAMES = ("bias",) + tuple(f"category_{name}" for name in CATEGORIES) + (
 DIMENSION = len(FEATURE_NAMES)
 
 
+CATEGORY_OFFSET = 1
+ACCEPTANCE_INDEX = FEATURE_NAMES.index("has_acceptance")
+DIFFICULTY_INDEX = FEATURE_NAMES.index("difficulty_hint")
+DIFFICULTY_BINS = 5
+
+
+def memory_key(features) -> str:
+    category = next((name for index, name in enumerate(CATEGORIES) if features[CATEGORY_OFFSET + index] == 1.0), "none")
+    return f"{category}:{min(DIFFICULTY_BINS - 1, int(features[DIFFICULTY_INDEX] * DIFFICULTY_BINS))}:{int(features[ACCEPTANCE_INDEX])}"
+
+
 def featurize(task, load: float = 0.0) -> list:
     objective_tokens = approx_tokens(task.objective) + sum(approx_tokens(item) for item in task.instructions)
     context_tokens = sum(approx_tokens(item) for item in task.context)

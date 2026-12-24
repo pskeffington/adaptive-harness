@@ -1,6 +1,7 @@
 import hmac
 import ipaddress
 import json
+import math
 import os
 import re
 import threading
@@ -12,7 +13,7 @@ from . import __version__
 from .aqc import AqcImportError, import_task
 from .canonical import parse_strict
 from .config import load_schema
-from .engine import NoEligibleArm
+from .engine import ModelsUnavailable, NoEligibleArm
 from .feedback import FeedbackRejected
 from .openapi import OPEN, OPERATOR, ROUTES, document
 from .policy import PolicyConflict, PolicyRejected
@@ -88,6 +89,8 @@ class HarnessApp:
             raise ApiError(504, "deadline_exceeded", "the task did not finish before its deadline") from None
         except NoEligibleArm as error:
             raise ApiError(422, "no_eligible_arm", str(error)) from None
+        except ModelsUnavailable as error:
+            raise ApiError(503, "models_unavailable", str(error), {"Retry-After": str(max(1, math.ceil(error.retry_after_s)))}) from None
 
     def feedback(self, body: dict) -> dict:
         self._checked("feedback-request", body)
@@ -142,7 +145,7 @@ class HarnessApp:
         handlers = {
             "/health": lambda: {"status": "ok", "service": "adaptive-harness", "version": __version__}, "/openapi.json": lambda: self.document,
             "/metrics": lambda: self.runtime.metrics.render().encode("utf-8"), "/v1/tasks": lambda: self.run_task(body), "/v1/feedback": lambda: self.feedback(body),
-            "/v1/reviews": lambda: {"reviews": self.runtime.store.pending_reviews(REVIEW_PAGE)}, "/v1/policy": self.policy, "/v1/policy/candidates": lambda: self.submit_candidate(body),
+            "/v1/reviews": lambda: {"reviews": self.runtime.store.pending_reviews(REVIEW_PAGE)}, "/v1/policy": self.policy, "/v1/policy/diagnostics": self.runtime.controller.diagnostics, "/v1/policy/candidates": lambda: self.submit_candidate(body),
             "/v1/policy/examinations": lambda: self.examine(body), "/v1/policy/fallback": lambda: self.fall_back(body), "/v1/controller/step": self.runtime.controller.step,
         }
         return self.ready() if path == "/ready" else (success, handlers[path]())

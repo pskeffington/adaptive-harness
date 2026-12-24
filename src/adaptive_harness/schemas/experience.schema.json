@@ -31,7 +31,10 @@
     "reward",
     "quality_balance",
     "metrics",
-    "trajectory"
+    "trajectory",
+    "record_version",
+    "sentinel",
+    "sequence"
   ],
   "additionalProperties": false,
   "properties": {
@@ -81,7 +84,10 @@
         "learn",
         "qualify",
         "examine",
-        "static"
+        "static",
+        "contained",
+        "sentinel",
+        "watch"
       ]
     },
     "plan": {
@@ -91,7 +97,8 @@
         "learn",
         "qualify",
         "canary",
-        "examine"
+        "examine",
+        "watch"
       ]
     },
     "workload_class": {
@@ -191,6 +198,20 @@
       "items": {
         "$ref": "#/$defs/attempt"
       }
+    },
+    "record_version": {
+      "const": 2
+    },
+    "sentinel": {
+      "type": "boolean"
+    },
+    "sequence": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "string",
+        "maxLength": 32
+      }
     }
   },
   "$defs": {
@@ -252,7 +273,9 @@
         "tools",
         "prompt_sha256",
         "output_sha256",
-        "reused"
+        "reused",
+        "failure_class",
+        "arm_sha256"
       ],
       "additionalProperties": false,
       "properties": {
@@ -323,6 +346,16 @@
         },
         "reused": {
           "type": "boolean"
+        },
+        "failure_class": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "arm_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     },

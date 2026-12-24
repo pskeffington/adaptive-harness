@@ -18,12 +18,14 @@
     "quality_sha256",
     "arms",
     "training",
-    "created_at"
+    "created_at",
+    "recovery",
+    "memory"
   ],
   "additionalProperties": false,
   "properties": {
     "policy_schema": {
-      "const": "ah-policy/3.0.0"
+      "const": "ah-policy/4.0.0"
     },
     "version": {
       "type": "integer",
@@ -129,6 +131,61 @@
     "created_at": {
       "type": "string",
       "maxLength": 40
+    },
+    "recovery": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "maxItems": 4,
+        "items": {
+          "type": "string",
+          "maxLength": 32
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "required": [
+        "bins",
+        "signatures"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "bins": {
+          "type": "object",
+          "maxProperties": 512,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              }
+            }
+          }
+        },
+        "signatures": {
+          "type": "object",
+          "maxProperties": 512,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number",
+                "minimum": -1,
+                "maximum": 1
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

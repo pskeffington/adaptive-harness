@@ -3,6 +3,12 @@ from statistics import NormalDist
 from typing import NamedTuple
 
 
+PRIOR_OBSERVATIONS = 20.0
+PRIOR_SQUARE = 0.1
+PRIOR_GAIN = 0.005
+BET_LIMIT = 0.75
+
+
 class Estimate(NamedTuple):
     mean: float
     se: float
@@ -31,8 +37,31 @@ def estimate(values) -> Estimate:
     return Estimate(mean, math.sqrt(math.fsum((value - mean) ** 2 for value in values) / (count - 1) / count), count)
 
 
+def differences(pairs, field: str) -> list:
+    return [getattr(left, field) - getattr(right, field) for left, right in pairs]
+
+
 def paired(pairs, field: str) -> Estimate:
-    return estimate([getattr(left, field) - getattr(right, field) for left, right in pairs])
+    return estimate(differences(pairs, field))
+
+
+def log_wealth(values, threshold: float, direction: float = 1.0) -> float:
+    total, squares, wealth = PRIOR_OBSERVATIONS * max(abs(threshold), PRIOR_GAIN), PRIOR_OBSERVATIONS * PRIOR_SQUARE, 0.0
+    for value in values:
+        gain = direction * (value - threshold)
+        wealth += math.log1p(min(BET_LIMIT, max(0.0, total / squares)) * gain)
+        total, squares = total + gain, squares + gain * gain
+    return wealth
+
+
+def certified_loss(values, margin: float, alpha: float) -> float:
+    low, high = 0.0, margin
+    if log_wealth(values, -high) < math.log(1.0 / alpha):
+        return 1.0
+    for _ in range(12):
+        middle = (low + high) / 2.0
+        low, high = (low, middle) if log_wealth(values, -middle) >= math.log(1.0 / alpha) else (middle, high)
+    return high
 
 
 def regression_margin(pairs, field: str, tolerance: float) -> Estimate:

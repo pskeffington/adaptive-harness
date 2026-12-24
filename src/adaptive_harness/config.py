@@ -143,9 +143,9 @@ def load_config(source) -> HarnessConfig:
     _require(sum(objective["weights"].values()) < 1.0, "objective weights must sum to less than 1")
     _require(set(objective["weights"]) <= set(objective["budgets"]), "every weighted metric requires a budget")
     _require(raw["exploration"]["start_rate"] <= raw["exploration"]["max_rate"], "exploration.start_rate exceeds exploration.max_rate")
-    looks = stages["shadow"]["looks"]
-    _require(all(a < b for a, b in zip(looks, looks[1:])), "stages.shadow.looks must be strictly increasing")
-    _require(looks[-1] <= raw["learning"]["replay_groups"], "learning.replay_groups must cover the final shadow look")
+    for name in ("shadow", "canary"):
+        _require(stages[name]["minimum_evidence"] <= stages[name]["maximum_evidence"], f"stages.{name}.minimum_evidence exceeds maximum_evidence")
+    _require(stages["shadow"]["maximum_evidence"] <= raw["learning"]["replay_groups"], "learning.replay_groups must cover the maximum shadow evidence")
     _require(raw["monitoring"]["examination_limit"] >= raw["monitoring"]["examination_tasks"], "monitoring.examination_limit is below examination_tasks")
     _require(sorted(raw["recovery"]["prior_order"]) == sorted(ids), "recovery.prior_order must list every arm exactly once")
     _check_quality(raw["quality"])

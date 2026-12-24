@@ -9,13 +9,16 @@ from .config import MIGRATIONS_DIR
 from .policy import utc_now
 
 GENESIS = "0" * 64
-JSON_FIELDS = ("eligible", "features", "metrics", "trajectory")
-BOOLEAN_FIELDS = ("passed", "first_passed")
-RECORD_FIELDS = (
+JSON_FIELDS = ("eligible", "features", "metrics", "trajectory", "sequence")
+BOOLEAN_FIELDS = ("passed", "first_passed", "sentinel")
+RECORD_VERSION = 2
+ORIGINAL_FIELDS = (
     "experience_id", "group_id", "created_at", "created_ts", "stage", "purpose", "plan", "ordinal", "task_id", "task_signature", "workload_class",
     "policy_version", "candidate_version", "arm_id", "arm_sha256", "propensity", "eligible", "features", "feature_version", "quality_signal",
     "quality", "passed", "first_passed", "error_class", "reward", "quality_balance", "metrics", "trajectory",
 )
+RECORD_FIELDS = (*ORIGINAL_FIELDS, "record_version", "sentinel", "sequence")
+VERSION_FIELDS = {1: ORIGINAL_FIELDS, RECORD_VERSION: RECORD_FIELDS}
 COLUMNS = tuple(f"{name}_json" if name in JSON_FIELDS else name for name in RECORD_FIELDS) + ("prev_hash", "record_hash")
 INSERT_EXPERIENCE = f"INSERT INTO experiences ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})"
 POLICY_COLUMNS = ("version", "parent_version", "kind", "status", "body_json", "sha256", "reason", "created_at")
@@ -40,7 +43,7 @@ def _decode(row) -> dict:
 
 
 def record_digest(previous: str, record: dict) -> str:
-    return sha256_hex(previous + canonicalize({name: record[name] for name in RECORD_FIELDS}))
+    return sha256_hex(previous + canonicalize({name: record[name] for name in VERSION_FIELDS[record["record_version"]]}))
 
 
 class Store:
@@ -49,6 +52,7 @@ class Store:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.now = now
         self.lock = threading.RLock()
+        self.depth = 0
         self.conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
@@ -73,13 +77,20 @@ class Store:
     @contextmanager
     def transaction(self):
         with self.lock:
+            if self.depth:
+                yield self.conn
+                return
             self.conn.execute("BEGIN IMMEDIATE")
+            self.depth = 1
             try:
                 yield self.conn
+                self.conn.execute("COMMIT")
             except BaseException:
-                self.conn.execute("ROLLBACK")
+                if self.conn.in_transaction:
+                    self.conn.execute("ROLLBACK")
                 raise
-            self.conn.execute("COMMIT")
+            finally:
+                self.depth = 0
 
     def _all(self, sql, parameters=()) -> list:
         with self.lock:
@@ -178,9 +189,10 @@ class Store:
             )
             return conn.execute("DELETE FROM experiences WHERE seq <= ?", (row["seq"],)).rowcount
 
-    def add_feedback(self, experience_id: str, source: str, value: float) -> bool:
+    def add_feedback(self, experience_id: str, source: str, value: float) -> int | None:
         with self.transaction() as conn:
-            return conn.execute("INSERT OR IGNORE INTO feedback VALUES (?, ?, ?, ?)", (experience_id, source, value, self.now())).rowcount == 1
+            cursor = conn.execute("INSERT OR IGNORE INTO feedback VALUES (?, ?, ?, ?)", (experience_id, source, value, self.now()))
+            return cursor.lastrowid if cursor.rowcount == 1 else None
 
     def feedback(self, experience_id: str) -> list:
         rows = self._all("SELECT source, value FROM feedback WHERE experience_id = ? ORDER BY source", (experience_id,))
@@ -189,13 +201,16 @@ class Store:
     def feedback_since(self, seq: int) -> dict:
         grouped = {}
         rows = self._all(
-            "SELECT f.experience_id, f.source, f.value FROM feedback f JOIN experiences e USING (experience_id) "
-            "WHERE e.seq >= ? ORDER BY f.experience_id, f.source",
+            "SELECT f.rowid AS arrival, f.experience_id, f.source, f.value FROM feedback f JOIN experiences e USING (experience_id) "
+            "WHERE e.seq >= ? ORDER BY f.rowid",
             (seq,),
         )
         for row in rows:
-            grouped.setdefault(row["experience_id"], []).append((row["source"], row["value"]))
+            grouped.setdefault(row["experience_id"], []).append((row["arrival"], row["source"], row["value"]))
         return grouped
+
+    def feedback_position(self) -> int:
+        return self._one("SELECT COALESCE(MAX(rowid), 0) FROM feedback")[0]
 
     def policy(self, version: int):
         row = self._one("SELECT * FROM policies WHERE version = ?", (version,))

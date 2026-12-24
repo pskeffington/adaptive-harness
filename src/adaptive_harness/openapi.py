@@ -15,6 +15,7 @@ ROUTES = {
     ("POST", "/v1/feedback"): ("Submit one source's rating of an execution", CLIENT, "feedback-request", 202),
     ("GET", "/v1/reviews"): ("Outputs awaiting independent review, without strategy identity", OPERATOR, None, 200),
     ("GET", "/v1/policy"): ("Active policy, candidate stage, limits and monitor state", CLIENT, None, 200),
+    ("GET", "/v1/policy/diagnostics"): ("Sampling coverage, detector references and statistics, and recent transitions", CLIENT, None, 200),
     ("POST", "/v1/policy/candidates"): ("Submit a policy to the shadow stage", OPERATOR, "candidate-request", 201),
     ("POST", "/v1/policy/examinations"): ("Suspend exploration and requalify against current traffic", OPERATOR, "operator-request", 202),
     ("POST", "/v1/policy/fallback"): ("Return to the current validated fallback", OPERATOR, "operator-request", 200),

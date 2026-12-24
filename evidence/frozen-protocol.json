@@ -1,0 +1,114 @@
+{
+  "frozen_at": "2026-12-23T19:59:02+00:00",
+  "config_sha256": "43bcd7ddd1d6253717874228c8fc13afcf147a3e708a6abfaff1faf69177b3ce",
+  "source_sha256": "2f2818c21a9c88f6f2338f0a10b613d6609775e3b13333293d9f213e2042073b",
+  "tuning_seeds": [
+    900,
+    901,
+    902
+  ],
+  "evaluation_seeds": [
+    100,
+    101,
+    102,
+    103,
+    104,
+    105,
+    106,
+    107,
+    108,
+    109
+  ],
+  "tasks_per_run": 8000,
+  "scenarios": {
+    "stationary_verified": {
+      "mode": "verified"
+    },
+    "stationary_reviewed": {
+      "mode": "reviewed"
+    },
+    "abrupt_degradation": {
+      "mode": "verified",
+      "event": 4000,
+      "skill": {
+        "medium": -0.25
+      }
+    },
+    "gradual_degradation": {
+      "mode": "verified",
+      "event": 3500,
+      "ramp": 2000,
+      "skill": {
+        "medium": -0.25
+      }
+    },
+    "reference_degradation": {
+      "mode": "verified",
+      "event": 4000,
+      "skill": {
+        "large": -0.35
+      }
+    },
+    "reference_degradation_reviewed": {
+      "mode": "reviewed",
+      "event": 4000,
+      "skill": {
+        "large": -0.35
+      }
+    },
+    "workload_shift": {
+      "mode": "verified",
+      "event": 4000,
+      "weights": {
+        "analyze": 0.45,
+        "implement": 0.35,
+        "transform": 0.02,
+        "explain": 0.03,
+        "verify": 0.15
+      }
+    },
+    "simultaneous_change": {
+      "mode": "verified",
+      "event": 4000,
+      "skill": {
+        "medium": -0.25
+      },
+      "weights": {
+        "analyze": 0.45,
+        "implement": 0.35,
+        "transform": 0.02,
+        "explain": 0.03,
+        "verify": 0.15
+      }
+    },
+    "delayed_feedback": {
+      "mode": "reviewed",
+      "event": 4000,
+      "skill": {
+        "large": -0.35
+      },
+      "feedback_event": 3500,
+      "feedback_delay": 600
+    },
+    "missing_feedback": {
+      "mode": "reviewed",
+      "event": 4000,
+      "skill": {
+        "large": -0.35
+      },
+      "feedback_event": 3500,
+      "feedback_delay": null
+    }
+  },
+  "pairing": "adaptive and default runs process the same task content, order, count, evaluation windows and environment events; the SHA-256 of that sequence must match",
+  "intervals": "two-sided 95% Student t intervals over the ten paired seed-level differences",
+  "criteria": {
+    "delivered_quality": "in every scenario the lower 95% bound of the paired success difference on standard tasks exceeds -0.02",
+    "critical_protection": "critical tasks receive no exploration or canary traffic and their outcomes equal the default's until a validated fallback replaces the default",
+    "reward": "the lower 95% bound of the paired reward difference exceeds 0 in every automatically checked scenario",
+    "false_alarms": "at most 5% of runs raise a degradation alarm before the event",
+    "detection": "every run whose event is observable through a check or reviewer raises an alarm after the event",
+    "live_experiments": "exploration plus canary traffic never exceeds 10% of delivered tasks in any run",
+    "integrity": "every run ends with a valid experience hash chain"
+  }
+}

@@ -54,14 +54,32 @@ class CircuitBreaker:
         self.clock = clock
         self.failures = 0
         self.opened_at = None
+        self.probing = False
         self.lock = threading.Lock()
+
+    def _wait(self) -> float:
+        return 0.0 if self.opened_at is None else max(0.0, self.opened_at + self.cooldown_s - self.clock())
 
     def allow(self) -> bool:
         with self.lock:
-            return self.opened_at is None or self.clock() - self.opened_at >= self.cooldown_s
+            return self.opened_at is None or (self._wait() <= 0.0 and not self.probing)
+
+    def retry_after(self) -> float:
+        with self.lock:
+            return self._wait()
+
+    def begin(self) -> bool:
+        with self.lock:
+            if self.opened_at is None:
+                return True
+            if self._wait() > 0.0 or self.probing:
+                return False
+            self.probing = True
+            return True
 
     def record(self, success: bool) -> None:
         with self.lock:
+            self.probing = False
             self.failures = 0 if success else self.failures + 1
             if success:
                 self.opened_at = None

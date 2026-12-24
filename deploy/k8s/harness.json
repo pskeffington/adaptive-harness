@@ -1,0 +1,227 @@
+{
+  "schema_version": "5.0.0",
+  "models": {
+    "qwen-small": {
+      "provider": "openai_compatible",
+      "profile": "qwen",
+      "model": "qwen-small",
+      "base_url": "http://qwen-small.inference.svc.cluster.local:8000/v1",
+      "api_key_env": "QWEN_API_KEY",
+      "capabilities": ["json_schema", "tool_calling"],
+      "price_in_per_mtok": 0.05,
+      "price_out_per_mtok": 0.2,
+      "timeout_s": 120,
+      "max_retries": 2,
+      "max_concurrency": 16,
+      "extra_body": {
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        }
+      }
+    },
+    "qwen-large": {
+      "provider": "openai_compatible",
+      "profile": "qwen",
+      "model": "qwen-large",
+      "base_url": "http://qwen-large.inference.svc.cluster.local:8000/v1",
+      "api_key_env": "QWEN_API_KEY",
+      "capabilities": ["json_schema", "tool_calling", "long_context"],
+      "price_in_per_mtok": 0.4,
+      "price_out_per_mtok": 1.6,
+      "timeout_s": 300,
+      "max_retries": 2,
+      "max_concurrency": 4,
+      "extra_body": {
+        "chat_template_kwargs": {
+          "enable_thinking": true
+        }
+      }
+    }
+  },
+  "arms": [
+    {
+      "arm_id": "small-direct",
+      "model": "qwen-small",
+      "template": "direct",
+      "compression": "light",
+      "temperature": 0.0,
+      "max_output_tokens": 1024
+    },
+    {
+      "arm_id": "small-structured",
+      "model": "qwen-small",
+      "template": "structured",
+      "compression": "none",
+      "temperature": 0.0,
+      "max_output_tokens": 2048
+    },
+    {
+      "arm_id": "large-structured",
+      "model": "qwen-large",
+      "template": "structured",
+      "compression": "none",
+      "temperature": 0.0,
+      "max_output_tokens": 8192
+    },
+    {
+      "arm_id": "large-reflect",
+      "model": "qwen-large",
+      "template": "reflect",
+      "compression": "light",
+      "temperature": 0.0,
+      "max_output_tokens": 8192
+    }
+  ],
+  "default_arm": "large-structured",
+  "objective": {
+    "weights": {
+      "tokens": 0.15,
+      "latency_ms": 0.15,
+      "cost_usd": 0.2,
+      "tool_calls": 0.05
+    },
+    "budgets": {
+      "tokens": 12000,
+      "latency_ms": 60000,
+      "cost_usd": 0.02,
+      "tool_calls": 8
+    }
+  },
+  "quality": {
+    "default_class": "standard",
+    "classes": {
+      "standard": {
+        "margin": 0.02,
+        "domains": ["general"],
+        "terms": []
+      },
+      "critical": {
+        "margin": 0.0,
+        "domains": ["scientific", "mathematical", "biomedical", "security"],
+        "terms": ["patient", "patients", "clinical", "diagnosis", "adverse event", "p-value", "confidence interval", "hypothesis test", "theorem", "proof", "vulnerability", "exploit", "credential", "credentials", "encryption key"]
+      }
+    },
+    "bound_z": 1.645,
+    "ledger_cap_tasks": 500
+  },
+  "exploration": {
+    "start_rate": 0.05,
+    "max_rate": 0.1,
+    "increase_per_1000_tasks": 0.01,
+    "cooldown_tasks": 300,
+    "quality_share": 0.5
+  },
+  "learning": {
+    "discount": 0.9999,
+    "ridge_lambda": 1.0,
+    "arm_ridge_lambda": 10.0,
+    "prior_reward": 0.5,
+    "prior_quality": 0.7,
+    "interval_experiences": 50,
+    "refit_interval": 300,
+    "replay_groups": 4000,
+    "minimum_groups": 300,
+    "capabilities": {
+      "routing": true,
+      "recovery": true,
+      "memory": true,
+      "tuning": true
+    },
+    "memory_shrinkage": 40.0,
+    "memory_minimum": 10,
+    "memory_signatures": 150,
+    "training_groups": 2500
+  },
+  "stages": {
+    "offline": {
+      "max_tasks": 400,
+      "max_tokens": 5000000,
+      "max_cost_usd": 25.0
+    },
+    "shadow": {
+      "learning_rate": 0.25,
+      "qualification_rate": 1.0,
+      "monitor_rate": 0.03,
+      "token_capacity": 3000000,
+      "token_accrual": 0.5,
+      "minimum_evidence": 200,
+      "maximum_evidence": 2400,
+      "futility_from": 0.25,
+      "futility_share": 0.5
+    },
+    "canary": {
+      "share": 0.1,
+      "minimum_evidence": 100,
+      "maximum_evidence": 400,
+      "max_tasks": 5000
+    }
+  },
+  "gates": {
+    "alpha": 0.05,
+    "harm_alpha": 0.01,
+    "min_reward_gain": 0.0,
+    "latency_tolerance": 0.1,
+    "cost_tolerance": 0.1,
+    "error_tolerance": 0.02,
+    "screen_slack": 0.5
+  },
+  "monitoring": {
+    "reference_tasks": 200,
+    "slack": 0.02,
+    "threshold": 11.5,
+    "workload_reference": 400,
+    "workload_window": 300,
+    "workload_z": 5.0,
+    "examination_tasks": 200,
+    "examination_limit": 1000,
+    "confirm_z": 2.6,
+    "latency_ratio": 1.25,
+    "cost_ratio": 1.25,
+    "expected_feedback_s": 86400,
+    "overdue_fraction": 0.5,
+    "blind_limit_tasks": 1000,
+    "sentinel_rate": 0.1,
+    "stale_watch_rate": 0.5,
+    "sentinel_token_capacity": 600000,
+    "sentinel_token_accrual": 0.4,
+    "coverage_window": 1000,
+    "containment_alpha": 0.01
+  },
+  "feedback": {
+    "max_weight": 0.2,
+    "untrusted_weight": 0.25,
+    "rate_limit_per_source_per_min": 600,
+    "review_queue": true,
+    "sources": {
+      "independent-review": {
+        "trusted": true,
+        "token_env": "AH_REVIEW_TOKEN"
+      },
+      "end-user": {
+        "trusted": false
+      }
+    }
+  },
+  "recovery": {
+    "max_retries": 2,
+    "prior_order": ["large-structured", "large-reflect", "small-structured", "small-direct"]
+  },
+  "scheduler": {
+    "max_concurrency": 16,
+    "queue_capacity": 256,
+    "tokens_per_minute": 2000000,
+    "default_timeout_s": 300
+  },
+  "mcp": {
+    "servers": [],
+    "tool_capabilities": {},
+    "max_tool_calls": 4
+  },
+  "api": {
+    "host": "0.0.0.0",
+    "port": 8790,
+    "max_body_bytes": 4194304,
+    "max_connections": 128,
+    "read_timeout_s": 30
+  }
+}

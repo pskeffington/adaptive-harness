@@ -1,11 +1,16 @@
 import argparse
 import collections
+import datetime
+import fcntl
 import hashlib
 import json
 import math
+import os
 import random
 import statistics
+import tempfile
 import time
+from pathlib import Path
 
 from scenarios import ROOT, SCENARIOS, TASKS, Environment
 
@@ -143,6 +148,7 @@ def analyse(config, name, seed, adaptive, default, expected) -> dict:
     critical = [(a, d) for a, d in zip(rows, base) if a[5] == "critical"]
     suspected = [item["at"] for item in adaptive["events"] if item["action"] == "degradation_suspected"]
     changes = [item for item in adaptive["events"] if item["action"] in ("fallback", "degradation_isolated")]
+    unresolved = [item["at"] for item in adaptive["events"] if item["action"] == "degradation_unresolved"]
     promotions = [item["at"] for item in adaptive["events"] if item["action"] == "promoted"]
     after = lambda items: next((at - event for at in items if at >= event), None) if event is not None else None
     segments = {"all": (0, len(rows)), "final_quarter": (3 * len(rows) // 4, len(rows))}
@@ -161,6 +167,8 @@ def analyse(config, name, seed, adaptive, default, expected) -> dict:
                                        "windows_above_margin": sum(value > margin for value in expected_windows)},
         "best_quality_arm_after_event": strongest if event is not None else None,
         "alarms_before_event": sum(event is None or at < event for at in suspected), "detection_latency": after(suspected), "response_latency": after([item["at"] for item in changes]),
+        "first_alarm": next((item.get("reason") for item in adaptive["events"] if item["action"] == "degradation_suspected" and (event is None or item["at"] >= event)), None),
+        "unresolved_latency": after(unresolved),
         "fallback_arms": [item.get("arm") for item in changes if item["action"] == "fallback"], "quality_recovery_tasks": {key: recovery_time(values, event, margin) for key, values in shortfalls.items()} if event is not None else None,
         "requalification_latency": after(promotions), "first_promotion": promotions[0] if promotions else None, "promotions": len(promotions),
         "rejections": sum(item["action"] == "rejected" for item in adaptive["events"]), "purposes": dict(collections.Counter(row[7] for row in rows)),
@@ -170,42 +178,119 @@ def analyse(config, name, seed, adaptive, default, expected) -> dict:
     }
 
 
+class ResultError(ValueError):
+    pass
+
+
+def content_digest(result: dict) -> str:
+    return canonical_sha256({key: value for key, value in result.items() if key != "result_sha256"})
+
+
+def check_result(path: Path, expected: dict) -> dict:
+    try:
+        result = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        raise ResultError(f"{path.name} is not complete JSON") from None
+    for key, value in expected.items():
+        if not isinstance(result, dict) or result.get(key) != value:
+            raise ResultError(f"{path.name} was produced with a different {key}")
+    if result.get("result_sha256") != content_digest(result):
+        raise ResultError(f"{path.name} does not match its recorded digest")
+    return result
+
+
+def write_result(path: Path, result: dict) -> str:
+    result = {**result, "result_sha256": content_digest(result)}
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".partial")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(result, handle, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return result["result_sha256"]
+
+
+def journal(out: Path, entry: dict) -> None:
+    with open(out / "journal.jsonl", "a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), **entry}, sort_keys=True) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def pending(out: Path, seeds, scenarios, expected: dict, replace_invalid: bool) -> list:
+    work = []
+    for seed in seeds:
+        for name in scenarios:
+            target = out / f"{name}-{seed}.json"
+            if target.exists():
+                try:
+                    check_result(target, {**expected, "scenario": name, "seed": seed})
+                    continue
+                except ResultError as error:
+                    if not replace_invalid:
+                        raise
+                    aside = target.with_suffix(f".invalid-{hashlib.sha256(target.read_bytes()).hexdigest()[:12]}")
+                    os.replace(target, aside)
+                    journal(out, {"event": "invalid_result_set_aside", "file": aside.name, "reason": str(error)})
+            work.append((name, seed, target))
+    return work
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--phase", choices=("tuning", "evaluation"), required=True)
-    parser.add_argument("--scenarios", nargs="*", default=list(SCENARIOS))
+    parser.add_argument("--phase", choices=("tuning", "requalification"), required=True)
+    parser.add_argument("--protocol", type=Path, default=ROOT / "bench" / "REQUALIFICATION.json")
+    parser.add_argument("--scenarios", nargs="*", choices=list(SCENARIOS), default=list(SCENARIOS))
     parser.add_argument("--seeds", nargs="+", type=int, required=True)
-    parser.add_argument("--out", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--config", type=Path, default=CONFIG_PATH)
     parser.add_argument("--time-limit", type=float, default=280.0)
+    parser.add_argument("--replace-invalid", action="store_true")
     arguments = parser.parse_args()
-    config, started = load_config(CONFIG_PATH), time.monotonic()
-    from pathlib import Path
-    out = Path(arguments.out)
+    config, started, out = load_config(arguments.config), time.monotonic(), arguments.out
     out.mkdir(parents=True, exist_ok=True)
     fingerprint = {"config_sha256": canonical_sha256(config.raw), "source_sha256": source_digest()}
-    if arguments.phase == "evaluation":
-        frozen = json.loads((ROOT / "bench" / "FREEZE.json").read_text())
+    if arguments.phase == "requalification":
+        frozen = json.loads(arguments.protocol.read_text(encoding="utf-8"))
         for key, value in fingerprint.items():
             if frozen[key] != value:
                 raise SystemExit(f"{key} differs from the frozen protocol")
-    longest = 0.0
-    for seed in arguments.seeds:
-        for name in arguments.scenarios:
-            target = out / f"{name}-{seed}.json"
-            if target.exists():
-                continue
+        if not set(arguments.seeds) <= set(frozen["evaluation_seeds"]) or not set(arguments.scenarios) <= set(frozen["scenarios"]):
+            raise SystemExit("the requested seeds or scenarios are outside the frozen protocol")
+    with open(out / ".lock", "w", encoding="utf-8") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("another run holds this result directory") from None
+        try:
+            work = pending(out, arguments.seeds, arguments.scenarios, {"phase": arguments.phase, "tasks": TASKS, **fingerprint}, arguments.replace_invalid)
+        except ResultError as error:
+            raise SystemExit(f"refusing to resume: {error}") from None
+        longest = 0.0
+        for name, seed, target in work:
             if time.monotonic() - started + longest > arguments.time_limit:
                 print("time limit reached; rerun to continue")
                 return
             begun = time.monotonic()
             adaptive, default = run(config, name, seed), run(config, name, seed, config.default_arm)
             result = analyse(config, name, seed, adaptive, default, expected_values(config, name, seed))
-            target.write_text(json.dumps({"phase": arguments.phase, **fingerprint, **result}, sort_keys=True))
-            longest = max(longest, time.monotonic() - begun)
-            overall = result["segments"]["all"]
+            digest = write_result(target, {"phase": arguments.phase, **fingerprint, **result})
+            seconds = time.monotonic() - begun
+            journal(out, {"event": "completed", "scenario": name, "seed": seed, "seconds": round(seconds, 1), "result_sha256": digest})
+            longest, overall = max(longest, seconds), result["segments"]["all"]
             print(f"{name:30s} {seed} reward {overall['adaptive']['reward']:.4f}/{overall['default']['reward']:.4f} success {overall['adaptive']['success']:.4f}/{overall['default']['success']:.4f} "
-                  f"first {result['first_promotion']} detect {result['detection_latency']} respond {result['response_latency']} recover {result['quality_recovery_tasks'] and tuple(result['quality_recovery_tasks'].values())} requalify {result['requalification_latency']} "
-                  f"false {result['alarms_before_event']} fallback {result['fallback_arms']} viol {result['windows_significantly_below_margin']}/{result['expected_quality_shortfall']['windows_above_margin']} loss {result['expected_quality_shortfall']['standard']:.4f}/{result['expected_quality_shortfall']['critical']:.4f} {longest:.0f}s", flush=True)
+                  f"first {result['first_promotion']} detect {result['detection_latency']} {result['first_alarm']} respond {result['response_latency']} unresolved {result['unresolved_latency']} "
+                  f"requalify {result['requalification_latency']} false {result['alarms_before_event']} fallback {result['fallback_arms']} viol {result['windows_significantly_below_margin']}/{result['expected_quality_shortfall']['windows_above_margin']} "
+                  f"loss {result['expected_quality_shortfall']['standard']:.4f}/{result['expected_quality_shortfall']['critical']:.4f} {seconds:.0f}s", flush=True)
     print("complete")
 
 

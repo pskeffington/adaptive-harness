@@ -10,7 +10,8 @@ from .features import DIMENSION, FEATURE_VERSION
 from .linalg import dot_sparse
 from .schema import validate
 
-POLICY_SCHEMA = "ah-policy/3.0.0"
+POLICY_SCHEMA = "ah-policy/4.0.0"
+NO_MEMORY = {"bins": {}, "signatures": {}}
 STAGED = ("shadow", "canary")
 
 
@@ -35,15 +36,24 @@ class PolicySnapshot:
         self.fixed_arm = body["fixed_arm"]
         self.certificate = certificate or {}
         weight = body["quality_weight"]
+        self.recovery = {arm: tuple(sequence) for arm, sequence in body["recovery"].items()}
         self.theta = {
             arm: [(reward + weight * quality) / (1.0 + weight) for reward, quality in zip(value["reward"], value["quality"])]
             for arm, value in body["arms"].items()
         }
+        self.recalled = [
+            {key: {arm: (reward + weight * quality) / (1.0 + weight) for arm, (reward, quality) in arms.items()} for key, arms in body["memory"][level].items()}
+            for level in ("bins", "signatures")
+        ]
 
-    def choose(self, sx, eligible):
+    def choose(self, view, eligible):
         if self.kind == "fixed":
             return self.fixed_arm if self.fixed_arm in eligible else None
-        return max(eligible, key=lambda arm: dot_sparse(self.theta[arm], sx))
+        bins, signatures = self.recalled[0].get(view.memory_key, {}), self.recalled[1].get(view.signature, {})
+        return max(eligible, key=lambda arm: dot_sparse(self.theta[arm], view.sx) + bins.get(arm, 0.0) + signatures.get(arm, 0.0))
+
+    def sequence(self, arm) -> tuple:
+        return self.recovery.get(arm, ())
 
     def loss_bound(self, workload_class: str) -> float:
         return self.certificate.get(workload_class, 0.0 if self.kind == "fixed" else 1.0)
@@ -61,17 +71,17 @@ def fixed_body(config, version, parent_version, arm, training, created_at) -> di
     return _body(config, version, parent_version, "fixed", arm, arm, 0.0, {}, training, created_at)
 
 
-def contextual_body(config, version, parent_version, reference_arm, quality_weight, fitted, training, created_at) -> dict:
+def contextual_body(config, version, parent_version, reference_arm, quality_weight, fitted, training, created_at, recovery=None, memory=None) -> dict:
     arms = {arm: {"reward": value["reward"], "quality": value["quality"], "n_eff": value["n_eff"]} for arm, value in fitted.items()}
-    return _body(config, version, parent_version, "contextual", reference_arm, None, quality_weight, arms, training, created_at)
+    return _body(config, version, parent_version, "contextual", reference_arm, None, quality_weight, arms, training, created_at, recovery, memory)
 
 
-def _body(config, version, parent_version, kind, reference_arm, fixed_arm, quality_weight, arms, training, created_at) -> dict:
+def _body(config, version, parent_version, kind, reference_arm, fixed_arm, quality_weight, arms, training, created_at, recovery=None, memory=None) -> dict:
     return {
         "policy_schema": POLICY_SCHEMA, "version": version, "parent_version": parent_version, "kind": kind, "reference_arm": reference_arm,
         "fixed_arm": fixed_arm, "feature_version": FEATURE_VERSION, "dimension": DIMENSION, "quality_weight": float(quality_weight),
         "arm_registry_sha256": config.registry_sha256, "objective_sha256": config.objective_sha256, "quality_sha256": config.quality_sha256,
-        "arms": arms, "training": training, "created_at": created_at,
+        "arms": arms, "recovery": recovery or {}, "memory": memory or NO_MEMORY, "training": training, "created_at": created_at,
     }
 
 
@@ -86,8 +96,14 @@ def policy_errors(body, config) -> list:
         errors.append("policy feature space does not match this build")
     if body["reference_arm"] not in config.arms:
         errors.append("policy reference arm is not configured")
+    for arm, sequence in body["recovery"].items():
+        if arm not in config.arms or not set(sequence) <= set(config.arms) - {arm} or len(set(sequence)) != len(sequence):
+            errors.append("policy recovery sequences must list other configured arms at most once")
+    recalled = [values for level in body["memory"].values() for arms in level.values() for arm, values in arms.items() if arm in config.arms and len(values) == 2]
+    if len(recalled) != sum(len(arms) for level in body["memory"].values() for arms in level.values()) or not all(math.isfinite(value) for values in recalled for value in values):
+        errors.append("policy memory must hold finite reward and quality adjustments for configured arms")
     if body["kind"] == "fixed":
-        if body["fixed_arm"] not in config.arms or body["arms"]:
+        if body["fixed_arm"] not in config.arms or body["arms"] or body["recovery"] or recalled:
             errors.append("a fixed policy names one configured arm and carries no parameters")
         return errors
     if body["fixed_arm"] is not None or set(body["arms"]) != set(config.arms):
@@ -184,11 +200,11 @@ class PolicyRegistry:
             raise PolicyConflict(f"no candidate is in the {stage} stage")
         return self._view.candidate.version
 
-    def propose(self, fitted, quality_weight, training) -> int:
+    def propose(self, fitted, quality_weight, training, recovery=None, memory=None) -> int:
         with self.lock:
             self.refresh(force=True)
             active = self._view.active
-            return self._stage(contextual_body(self.config, self.store.next_policy_version(), active.version, active.reference_arm, quality_weight, fitted, training, self.now()), "learned")
+            return self._stage(contextual_body(self.config, self.store.next_policy_version(), active.version, active.reference_arm, quality_weight, fitted, training, self.now(), recovery, memory), "learned")
 
     def submit(self, body: dict, reason: str) -> int:
         with self.lock:
