@@ -1,0 +1,9 @@
+Transcribed from the session's tool output on 2026-12-23. Script: research-scripts/study_plans.py. Simulated.
+3,000 verified tasks: 1,000 to choose, 2,000 to measure. No runtime feature was tested here.
+
+                                       reward   success  tokens/success  cost/success (USD x 1000)
+default strategy, usual retry order    0.6428   0.9650   933             7.488
+a2 first, usual retry order            0.7922   0.9650   876             3.876
+best order over the existing six       0.8235   0.9650   942             2.498
+best order over 27 strategies          0.8387   0.9745   787             2.774
+search for fewest tokens               0.6476   0.9690   851             6.981   (stopped in a poor local optimum)

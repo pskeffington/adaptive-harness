@@ -1,0 +1,1472 @@
+{
+  "config_sha256": "43bcd7ddd1d6253717874228c8fc13afcf147a3e708a6abfaff1faf69177b3ce",
+  "source_sha256": "2f2818c21a9c88f6f2338f0a10b613d6609775e3b13333293d9f213e2042073b",
+  "criteria": {
+    "delivered_quality": {
+      "verdict": "PASS",
+      "lower_bounds": {
+        "stationary_verified": -0.002841578650227739,
+        "stationary_reviewed": -0.011273687042125728,
+        "abrupt_degradation": -0.0018043258867020467,
+        "gradual_degradation": -0.0011542667775826351,
+        "reference_degradation": -0.0021365479285838746,
+        "reference_degradation_reviewed": 0.08593721128389104,
+        "workload_shift": -0.0038046518908891893,
+        "simultaneous_change": -0.0008358731317533803,
+        "delayed_feedback": 0.057899694514486476,
+        "missing_feedback": -0.004920767104168595
+      }
+    },
+    "critical_protection": {
+      "verdict": "PASS",
+      "critical_live_experiments": 0,
+      "changes_before_replacement": 0,
+      "runs_with_changes": 30,
+      "runs_without_time_resolved_evidence": 0
+    },
+    "reward": {
+      "verdict": "PASS",
+      "lower_bounds": {
+        "stationary_verified": 0.09470284331121943,
+        "abrupt_degradation": 0.06082718901786077,
+        "gradual_degradation": 0.0575410217529904,
+        "reference_degradation": 0.11745788923962786,
+        "workload_shift": 0.0869543217429557,
+        "simultaneous_change": 0.05539856478618768
+      }
+    },
+    "false_alarms": {
+      "verdict": "PASS",
+      "runs_with_early_alarm": 0,
+      "runs": 100
+    },
+    "detection": {
+      "verdict": "PASS",
+      "observable_runs": 70,
+      "undetected": []
+    },
+    "live_experiments": {
+      "verdict": "PASS",
+      "maximum_share": 0.08025
+    },
+    "integrity": {
+      "verdict": "PASS",
+      "valid_runs": 100,
+      "runs": 100
+    }
+  },
+  "scenarios": {
+    "stationary_verified": {
+      "mode": "verified",
+      "seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "tasks_per_run": 8000,
+      "reward": {
+        "adaptive": 0.7405133031148438,
+        "default": 0.6442333442657813,
+        "difference": {
+          "mean": 0.0962799588490625,
+          "lower": 0.09470284331121943,
+          "upper": 0.09785707438690557,
+          "n": 10
+        }
+      },
+      "success": {
+        "adaptive": 0.9643375000000001,
+        "default": 0.9654375,
+        "difference": {
+          "mean": -0.001100000000000012,
+          "lower": -0.0024154357458747427,
+          "upper": 0.0002154357458747189,
+          "n": 10
+        }
+      },
+      "standard_success_difference": {
+        "mean": -0.001293990076551199,
+        "lower": -0.002841578650227739,
+        "upper": 0.0002535984971253405,
+        "n": 10
+      },
+      "critical_success_difference": {
+        "mean": 0.0,
+        "lower": 0.0,
+        "upper": 0.0,
+        "n": 10
+      },
+      "cumulative_regret": {
+        "adaptive": 479.61639286037445,
+        "default": 1266.8916571501031,
+        "difference": {
+          "mean": -787.2752642897287,
+          "lower": -799.7987709776359,
+          "upper": -774.7517576018216,
+          "n": 10
+        }
+      },
+      "tokens_per_task": {
+        "adaptive": 891.2168750000001,
+        "default": 905.3842375
+      },
+      "tokens_per_success": {
+        "adaptive": 924.1773582012398,
+        "default": 937.8037216104092,
+        "difference": {
+          "mean": -13.626363409169324,
+          "lower": -25.594731011153083,
+          "upper": -1.6579958071855643,
+          "n": 10
+        }
+      },
+      "cost_per_success_usd": {
+        "adaptive": 0.004974317133145605,
+        "default": 0.007489032713000729,
+        "difference": {
+          "mean": -0.0025147155798551247,
+          "lower": -0.00260122093204965,
+          "upper": -0.0024282102276605992,
+          "n": 10
+        }
+      },
+      "mean_latency_ms": {
+        "adaptive": 8544.447779575,
+        "default": 11143.5044252
+      },
+      "simulated_cost_usd_per_run": {
+        "adaptive_delivered": 38.37510547,
+        "default_delivered": 57.84127106,
+        "experiments": 11.442565730000004,
+        "net_saving": 8.023599859999992
+      },
+      "shadow_tokens_per_delivered_task": 209.6449875,
+      "detection": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      },
+      "response": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      },
+      "requalification": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      },
+      "first_promotion": {
+        "observed": 10,
+        "runs": 10,
+        "median": 1555.0,
+        "minimum": 1379,
+        "maximum": 1732
+      },
+      "runs_with_early_alarm": 0,
+      "windows_significantly_below_margin": 0,
+      "windows_expected_above_margin": 0,
+      "windows": 160,
+      "maximum_live_experiment_share": 0.08025,
+      "critical_live_experiments": 0,
+      "critical_outcome_changes": 0,
+      "promotions": 10,
+      "rejections": 0,
+      "fallback_arms": [],
+      "valid_chains": 10,
+      "engine_ms_per_task": 0.6600545960002485,
+      "controller_step_p95_ms": 10.75549200000836
+    },
+    "stationary_reviewed": {
+      "mode": "reviewed",
+      "seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "tasks_per_run": 8000,
+      "reward": {
+        "adaptive": 0.5694474468346875,
+        "default": 0.5661797314532813,
+        "difference": {
+          "mean": 0.003267715381406222,
+          "lower": -0.0014397806093555576,
+          "upper": 0.007975211372168002,
+          "n": 10
+        }
+      },
+      "success": {
+        "adaptive": 0.8185125,
+        "default": 0.8270375,
+        "difference": {
+          "mean": -0.008525000000000005,
+          "lower": -0.009596232584597197,
+          "upper": -0.007453767415402813,
+          "n": 10
+        }
+      },
+      "standard_success_difference": {
+        "mean": -0.010008336221906966,
+        "lower": -0.011273687042125728,
+        "upper": -0.008742985401688205,
+        "n": 10
+      },
+      "critical_success_difference": {
+        "mean": 0.0,
+        "lower": 0.0,
+        "upper": 0.0,
+        "n": 10
+      },
+      "cumulative_regret": {
+        "adaptive": 682.3484863030592,
+        "default": 710.3712807922261,
+        "difference": {
+          "mean": -28.022794489166948,
+          "lower": -65.42194835047933,
+          "upper": 9.37635937214543,
+          "n": 10
+        }
+      },
+      "tokens_per_task": {
+        "adaptive": 688.9259875,
+        "default": 696.8960875
+      },
+      "tokens_per_success": {
+        "adaptive": 841.6990230537458,
+        "default": 842.6832759666546,
+        "difference": {
+          "mean": -0.9842529129087438,
+          "lower": -5.519414898964163,
+          "upper": 3.5509090731466753,
+          "n": 10
+        }
+      },
+      "cost_per_success_usd": {
+        "adaptive": 0.006840801402219337,
+        "default": 0.007101206772281665,
+        "difference": {
+          "mean": -0.00026040537006232785,
+          "lower": -0.00039971488461172146,
+          "upper": -0.00012109585551293428,
+          "n": 10
+        }
+      },
+      "mean_latency_ms": {
+        "adaptive": 8414.5507914875,
+        "default": 8710.5304672625
+      },
+      "simulated_cost_usd_per_run": {
+        "adaptive_delivered": 44.79639729,
+        "default_delivered": 46.981278700000004,
+        "experiments": 16.94737408000001,
+        "net_saving": -14.762492670000007
+      },
+      "shadow_tokens_per_delivered_task": 473.8651,
+      "detection": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      },
+      "response": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      },
+      "requalification": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      },
+      "first_promotion": {
+        "observed": 6,
+        "runs": 10,
+        "median": 4305.0,
+        "minimum": 1914,
+        "maximum": 7203
+      },
+      "runs_with_early_alarm": 0,
+      "windows_significantly_below_margin": 0,
+      "windows_expected_above_margin": 2,
+      "windows": 160,
+      "maximum_live_experiment_share": 0.050875,
+      "critical_live_experiments": 0,
+      "critical_outcome_changes": 0,
+      "promotions": 7,
+      "rejections": 11,
+      "fallback_arms": [],
+      "valid_chains": 10,
+      "engine_ms_per_task": 0.6755087398500477,
+      "controller_step_p95_ms": 19.13070680003983
+    },
+    "abrupt_degradation": {
+      "mode": "verified",
+      "seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "tasks_per_run": 8000,
+      "reward": {
+        "adaptive": 0.7014614838639843,
+        "default": 0.6389392853458593,
+        "difference": {
+          "mean": 0.06252219851812502,
+          "lower": 0.06082718901786077,
+          "upper": 0.06421720801838926,
+          "n": 10
+        }
+      },
+      "success": {
+        "adaptive": 0.955925,
+        "default": 0.955775,
+        "difference": {
+          "mean": 0.0001499999999999946,
+          "lower": -0.0015349847032515452,
+          "upper": 0.0018349847032515343,
+          "n": 10
+        }
+      },
+      "standard_success_difference": {
+        "mean": 0.00017367252863270677,
+        "lower": -0.0018043258867020467,
+        "upper": 0.0021516709439674602,
+        "n": 10
+      },
+      "critical_success_difference": {
+        "mean": 0.0,
+        "lower": 0.0,
+        "upper": 0.0,
+        "n": 10
+      },
+      "cumulative_regret": {
+        "adaptive": 618.5241475719866,
+        "default": 1128.741167751851,
+        "difference": {
+          "mean": -510.21702017986433,
+          "lower": -521.8674642199867,
+          "upper": -498.56657613974204,
+          "n": 10
+        }
+      },
+      "tokens_per_task": {
+        "adaptive": 939.84495,
+        "default": 909.4965374999999
+      },
+      "tokens_per_success": {
+        "adaptive": 983.183393919278,
+        "default": 951.6005937924223,
+        "difference": {
+          "mean": 31.582800126855716,
+          "lower": 23.248480709088454,
+          "upper": 39.91711954462298,
+          "n": 10
+        }
+      },
+      "cost_per_success_usd": {
+        "adaptive": 0.005904971605900658,
+        "default": 0.0075731202258695965,
+        "difference": {
+          "mean": -0.0016681486199689379,
+          "lower": -0.0017306233040134374,
+          "upper": -0.0016056739359244384,
+          "n": 10
+        }
+      },
+      "mean_latency_ms": {
+        "adaptive": 9535.8141436,
+        "default": 11167.54340995
+      },
+      "simulated_cost_usd_per_run": {
+        "adaptive_delivered": 45.157712880000005,
+        "default_delivered": 57.904734010000006,
+        "experiments": 12.460207510000002,
+        "net_saving": 0.28681361999999844
+      },
+      "shadow_tokens_per_delivered_task": 280.90992500000004,
+      "detection": {
+        "observed": 10,
+        "runs": 10,
+        "median": 125.0,
+        "minimum": 87,
+        "maximum": 202
+      },
+      "response": {
+        "observed": 10,
+        "runs": 10,
+        "median": 332.0,
+        "minimum": 294,
+        "maximum": 409
+      },
+      "requalification": {
+        "observed": 10,
+        "runs": 10,
+        "median": 2212.0,
+        "minimum": 2066,
+        "maximum": 2423
+      },
+      "first_promotion": {
+        "observed": 10,
+        "runs": 10,
+        "median": 1555.0,
+        "minimum": 1379,
+        "maximum": 1732
+      },
+      "runs_with_early_alarm": 0,
+      "windows_significantly_below_margin": 0,
+      "windows_expected_above_margin": 0,
+      "windows": 160,
+      "maximum_live_experiment_share": 0.066625,
+      "critical_live_experiments": 0,
+      "critical_outcome_changes": 0,
+      "promotions": 20,
+      "rejections": 0,
+      "fallback_arms": [
+        "a4"
+      ],
+      "valid_chains": 10,
+      "engine_ms_per_task": 0.6967199004750739,
+      "controller_step_p95_ms": 10.511393699994187,
+      "quality_recovery": {
+        "observed": 10,
+        "runs": 10,
+        "median": 0.0,
+        "minimum": 0,
+        "maximum": 0
+      }
+    },
+    "gradual_degradation": {
+      "mode": "verified",
+      "seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "tasks_per_run": 8000,
+      "reward": {
+        "adaptive": 0.6996939509498438,
+        "default": 0.6393882170021875,
+        "difference": {
+          "mean": 0.060305733947656294,
+          "lower": 0.0575410217529904,
+          "upper": 0.06307044614232218,
+          "n": 10
+        }
+      },
+      "success": {
+        "adaptive": 0.9566375,
+        "default": 0.9565875,
+        "difference": {
+          "mean": 4.999999999999449e-05,
+          "lower": -0.0009818597128432264,
+          "upper": 0.0010818597128432153,
+          "n": 10
+        }
+      },
+      "standard_success_difference": {
+        "mean": 5.8651965958034234e-05,
+        "lower": -0.0011542667775826351,
+        "upper": 0.0012715707094987038,
+        "n": 10
+      },
+      "critical_success_difference": {
+        "mean": 0.0,
+        "lower": 0.0,
+        "upper": 0.0,
+        "n": 10
+      },
+      "cumulative_regret": {
+        "adaptive": 635.4605658772142,
+        "default": 1127.907817785629,
+        "difference": {
+          "mean": -492.44725190841484,
+          "lower": -513.9551626887819,
+          "upper": -470.9393411280478,
+          "n": 10
+        }
+      },
+      "tokens_per_task": {
+        "adaptive": 937.7718000000001,
+        "default": 909.1746875000001
+      },
+      "tokens_per_success": {
+        "adaptive": 980.2809445023606,
+        "default": 950.455018596125,
+        "difference": {
+          "mean": 29.825925906235465,
+          "lower": 22.16814181561145,
+          "upper": 37.48370999685948,
+          "n": 10
+        }
+      },
+      "cost_per_success_usd": {
+        "adaptive": 0.0059637684500827345,
+        "default": 0.007565923191487922,
+        "difference": {
+          "mean": -0.0016021547414051874,
+          "lower": -0.001702399902213094,
+          "upper": -0.0015019095805972808,
+          "n": 10
+        }
+      },
+      "mean_latency_ms": {
+        "adaptive": 9635.479144175,
+        "default": 11165.53289735
+      },
+      "simulated_cost_usd_per_run": {
+        "adaptive_delivered": 45.64076009,
+        "default_delivered": 57.898901460000005,
+        "experiments": 12.637596180000006,
+        "net_saving": -0.37945481000000214
+      },
+      "shadow_tokens_per_delivered_task": 289.9110125,
+      "detection": {
+        "observed": 10,
+        "runs": 10,
+        "median": 1056.5,
+        "minimum": 830,
+        "maximum": 1140
+      },
+      "response": {
+        "observed": 10,
+        "runs": 10,
+        "median": 1263.5,
+        "minimum": 1037,
+        "maximum": 1347
+      },
+      "requalification": {
+        "observed": 10,
+        "runs": 10,
+        "median": 3172.5,
+        "minimum": 2905,
+        "maximum": 3932
+      },
+      "first_promotion": {
+        "observed": 10,
+        "runs": 10,
+        "median": 1555.0,
+        "minimum": 1379,
+        "maximum": 1732
+      },
+      "runs_with_early_alarm": 0,
+      "windows_significantly_below_margin": 0,
+      "windows_expected_above_margin": 0,
+      "windows": 160,
+      "maximum_live_experiment_share": 0.0685,
+      "critical_live_experiments": 0,
+      "critical_outcome_changes": 0,
+      "promotions": 20,
+      "rejections": 0,
+      "fallback_arms": [
+        "a4"
+      ],
+      "valid_chains": 10,
+      "engine_ms_per_task": 0.695434959062274,
+      "controller_step_p95_ms": 9.840690999983082,
+      "quality_recovery": {
+        "observed": 10,
+        "runs": 10,
+        "median": 0.0,
+        "minimum": 0,
+        "maximum": 0
+      }
+    },
+    "reference_degradation": {
+      "mode": "verified",
+      "seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "tasks_per_run": 8000,
+      "reward": {
+        "adaptive": 0.7242989861103125,
+        "default": 0.6027459180966407,
+        "difference": {
+          "mean": 0.12155306801367187,
+          "lower": 0.11745788923962786,
+          "upper": 0.12564824678771588,
+          "n": 10
+        }
+      },
+      "success": {
+        "adaptive": 0.9260624999999999,
+        "default": 0.9263125000000001,
+        "difference": {
+          "mean": -0.0002499999999999947,
+          "lower": -0.0027953240809974523,
+          "upper": 0.002295324080997463,
+          "n": 10
+        }
+      },
+      "standard_success_difference": {
+        "mean": 0.00029054895899616184,
+        "lower": -0.0021365479285838746,
+        "upper": 0.0027176458465761983,
+        "n": 10
+      },
+      "critical_success_difference": {
+        "mean": -0.0033762613981363487,
+        "lower": -0.008183052466950327,
+        "upper": 0.0014305296706776296,
+        "n": 10
+      },
+      "cumulative_regret": {
+        "adaptive": 416.9391364464318,
+        "default": 1386.595622010304,
+        "difference": {
+          "mean": -969.6564855638723,
+          "lower": -1001.27396010258,
+          "upper": -938.0390110251645,
+          "n": 10
+        }
+      },
+      "tokens_per_task": {
+        "adaptive": 994.6462625,
+        "default": 1159.286625
+      },
+      "tokens_per_success": {
+        "adaptive": 1074.175696203649,
+        "default": 1251.5200446300666,
+        "difference": {
+          "mean": -177.34434842641764,
+          "lower": -211.96839247287932,
+          "upper": -142.72030437995596,
+          "n": 10
+        }
+      },
+      "cost_per_success_usd": {
+        "adaptive": 0.005380013600075356,
+        "default": 0.009171178869427487,
+        "difference": {
+          "mean": -0.003791165269352132,
+          "lower": -0.0038888915668450104,
+          "upper": -0.003693438971859254,
+          "n": 10
+        }
+      },
+      "mean_latency_ms": {
+        "adaptive": 9203.3114825625,
+        "default": 13664.029244237501
+      },
+      "simulated_cost_usd_per_run": {
+        "adaptive_delivered": 39.85624922,
+        "default_delivered": 67.96226947,
+        "experiments": 19.677925960000014,
+        "net_saving": 8.42809428999998
+      },
+      "shadow_tokens_per_delivered_task": 503.4914,
+      "detection": {
+        "observed": 10,
+        "runs": 10,
+        "median": 215.5,
+        "minimum": 168,
+        "maximum": 287
+      },
+      "response": {
+        "observed": 10,
+        "runs": 10,
+        "median": 422.5,
+        "minimum": 375,
+        "maximum": 494
+      },
+      "requalification": {
+        "observed": 2,
+        "runs": 10,
+        "median": 2346.0,
+        "minimum": 2279,
+        "maximum": 2413
+      },
+      "first_promotion": {
+        "observed": 10,
+        "runs": 10,
+        "median": 1555.0,
+        "minimum": 1379,
+        "maximum": 1732
+      },
+      "runs_with_early_alarm": 0,
+      "windows_significantly_below_margin": 0,
+      "windows_expected_above_margin": 0,
+      "windows": 160,
+      "maximum_live_experiment_share": 0.06725,
+      "critical_live_experiments": 0,
+      "critical_outcome_changes": 740,
+      "promotions": 12,
+      "rejections": 5,
+      "fallback_arms": [
+        "a1",
+        "a2",
+        "a3"
+      ],
+      "valid_chains": 10,
+      "engine_ms_per_task": 0.8964326502373355,
+      "controller_step_p95_ms": 14.016690099980167,
+      "quality_recovery": {
+        "observed": 10,
+        "runs": 10,
+        "median": 0.0,
+        "minimum": 0,
+        "maximum": 0
+      }
+    },
+    "reference_degradation_reviewed": {
+      "mode": "reviewed",
+      "seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "tasks_per_run": 8000,
+      "reward": {
+        "adaptive": 0.5741819309785157,
+        "default": 0.4528498203466406,
+        "difference": {
+          "mean": 0.12133211063187502,
+          "lower": 0.11833129212537304,
+          "upper": 0.124332929138377,
+          "n": 10
+        }
+      },
+      "success": {
+        "adaptive": 0.74585,
+        "default": 0.6570625,
+        "difference": {
+          "mean": 0.08878749999999999,
+          "lower": 0.08680133130697129,
+          "upper": 0.09077366869302869,
+          "n": 10
+        }
+      },
+      "standard_success_difference": {
+        "mean": 0.08836585015181196,
+        "lower": 0.08593721128389104,
+        "upper": 0.09079448901973289,
+        "n": 10
+      },
+      "critical_success_difference": {
+        "mean": 0.09128461299009807,
+        "lower": 0.0832053037415665,
+        "upper": 0.09936392223862965,
+        "n": 10
+      },
+      "cumulative_regret": {
+        "adaptive": 578.3538993378273,
+        "default": 1544.9459239792873,
+        "difference": {
+          "mean": -966.5920246414601,
+          "lower": -987.6046480885414,
+          "upper": -945.5794011943788,
+          "n": 10
+        }
+      },
+      "tokens_per_task": {
+        "adaptive": 689.0592,
+        "default": 696.8960875
+      },
+      "tokens_per_success": {
+        "adaptive": 923.8833222762212,
+        "default": 1060.67799914154,
+        "difference": {
+          "mean": -136.79467686531888,
+          "lower": -145.40441217333836,
+          "upper": -128.1849415572994,
+          "n": 10
+        }
+      },
+      "cost_per_success_usd": {
+        "adaptive": 0.004597171433523571,
+        "default": 0.008938227515573457,
+        "difference": {
+          "mean": -0.004341056082049887,
+          "lower": -0.004419795980961445,
+          "upper": -0.0042623161831383295,
+          "n": 10
+        }
+      },
+      "mean_latency_ms": {
+        "adaptive": 6565.5798824124995,
+        "default": 8710.5304672625
+      },
+      "simulated_cost_usd_per_run": {
+        "adaptive_delivered": 27.43009575,
+        "default_delivered": 46.981278700000004,
+        "experiments": 20.6000669,
+        "net_saving": -1.048883949999997
+      },
+      "shadow_tokens_per_delivered_task": 560.4633375000001,
+      "detection": {
+        "observed": 10,
+        "runs": 10,
+        "median": 105.5,
+        "minimum": 67,
+        "maximum": 134
+      },
+      "response": {
+        "observed": 10,
+        "runs": 10,
+        "median": 328.0,
+        "minimum": 290,
+        "maximum": 356
+      },
+      "requalification": {
+        "observed": 4,
+        "runs": 10,
+        "median": 2693.5,
+        "minimum": 2268,
+        "maximum": 3848
+      },
+      "first_promotion": {
+        "observed": 5,
+        "runs": 10,
+        "median": 6268,
+        "minimum": 1914,
+        "maximum": 7848
+      },
+      "runs_with_early_alarm": 0,
+      "windows_significantly_below_margin": 0,
+      "windows_expected_above_margin": 0,
+      "windows": 160,
+      "maximum_live_experiment_share": 0.046875,
+      "critical_live_experiments": 0,
+      "critical_outcome_changes": 2167,
+      "promotions": 6,
+      "rejections": 14,
+      "fallback_arms": [
+        "a3"
+      ],
+      "valid_chains": 10,
+      "engine_ms_per_task": 0.7222900135377244,
+      "controller_step_p95_ms": 13.780244900004135,
+      "quality_recovery": {
+        "observed": 10,
+        "runs": 10,
+        "median": 1112.5,
+        "minimum": 300,
+        "maximum": 3600
+      }
+    },
+    "workload_shift": {
+      "mode": "verified",
+      "seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "tasks_per_run": 8000,
+      "reward": {
+        "adaptive": 0.7246347883916406,
+        "default": 0.6357203992148437,
+        "difference": {
+          "mean": 0.08891438917679688,
+          "lower": 0.0869543217429557,
+          "upper": 0.09087445661063806,
+          "n": 10
+        }
+      },
+      "success": {
+        "adaptive": 0.9574374999999999,
+        "default": 0.9588125,
+        "difference": {
+          "mean": -0.001374999999999993,
+          "lower": -0.0032354980982850254,
+          "upper": 0.0004854980982850394,
+          "n": 10
+        }
+      },
+      "standard_success_difference": {
+        "mean": -0.0016171419697356359,
+        "lower": -0.0038046518908891893,
+        "upper": 0.0005703679514179175,
+        "n": 10
+      },
+      "critical_success_difference": {
+        "mean": 0.0,
+        "lower": 0.0,
+        "upper": 0.0,
+        "n": 10
+      },
+      "cumulative_regret": {
+        "adaptive": 461.88154695236744,
+        "default": 1191.272108841308,
+        "difference": {
+          "mean": -729.3905618889405,
+          "lower": -742.7666374009881,
+          "upper": -716.0144863768929,
+          "n": 10
+        }
+      },
+      "tokens_per_task": {
+        "adaptive": 945.9832125,
+        "default": 936.7698875
+      },
+      "tokens_per_success": {
+        "adaptive": 988.0422477447979,
+        "default": 977.0195354766358,
+        "difference": {
+          "mean": 11.022712268162104,
+          "lower": -4.12937709125085,
+          "upper": 26.174801627575057,
+          "n": 10
+        }
+      },
+      "cost_per_success_usd": {
+        "adaptive": 0.005370503955837783,
+        "default": 0.0078051347844836725,
+        "difference": {
+          "mean": -0.002434630828645889,
+          "lower": -0.002536920018991468,
+          "upper": -0.00233234163830031,
+          "n": 10
+        }
+      },
+      "mean_latency_ms": {
+        "adaptive": 9228.520033525001,
+        "default": 11613.171319737501
+      },
+      "simulated_cost_usd_per_run": {
+        "adaptive_delivered": 41.134758850000004,
+        "default_delivered": 59.868908350000005,
+        "experiments": 13.091180030000007,
+        "net_saving": 5.6429694699999935
+      },
+      "shadow_tokens_per_delivered_task": 269.9820875,
+      "detection": {
+        "observed": 10,
+        "runs": 10,
+        "median": 226.5,
+        "minimum": 185,
+        "maximum": 289
+      },
+      "response": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      },
+      "requalification": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      },
+      "first_promotion": {
+        "observed": 10,
+        "runs": 10,
+        "median": 1555.0,
+        "minimum": 1379,
+        "maximum": 1732
+      },
+      "runs_with_early_alarm": 0,
+      "windows_significantly_below_margin": 0,
+      "windows_expected_above_margin": 0,
+      "windows": 160,
+      "maximum_live_experiment_share": 0.062625,
+      "critical_live_experiments": 0,
+      "critical_outcome_changes": 0,
+      "promotions": 10,
+      "rejections": 0,
+      "fallback_arms": [],
+      "valid_chains": 10,
+      "engine_ms_per_task": 0.7224490781500028,
+      "controller_step_p95_ms": 12.308777499977452,
+      "quality_recovery": {
+        "observed": 10,
+        "runs": 10,
+        "median": 0.0,
+        "minimum": 0,
+        "maximum": 0
+      }
+    },
+    "simultaneous_change": {
+      "mode": "verified",
+      "seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "tasks_per_run": 8000,
+      "reward": {
+        "adaptive": 0.6870195743648437,
+        "default": 0.6290626980114062,
+        "difference": {
+          "mean": 0.05795687635343751,
+          "lower": 0.05539856478618768,
+          "upper": 0.060515187920687344,
+          "n": 10
+        }
+      },
+      "success": {
+        "adaptive": 0.9473375,
+        "default": 0.9464750000000001,
+        "difference": {
+          "mean": 0.0008625000000000105,
+          "lower": -0.0007093548606593769,
+          "upper": 0.002434354860659398,
+          "n": 10
+        }
+      },
+      "standard_success_difference": {
+        "mean": 0.0010108634231044134,
+        "lower": -0.0008358731317533803,
+        "upper": 0.002857599977962207,
+        "n": 10
+      },
+      "critical_success_difference": {
+        "mean": 0.0,
+        "lower": 0.0,
+        "upper": 0.0,
+        "n": 10
+      },
+      "cumulative_regret": {
+        "adaptive": 577.5482087307876,
+        "default": 1048.2036091891314,
+        "difference": {
+          "mean": -470.6554004583439,
+          "lower": -487.2857309227048,
+          "upper": -454.025069993983,
+          "n": 10
+        }
+      },
+      "tokens_per_task": {
+        "adaptive": 997.0356750000001,
+        "default": 941.7178625
+      },
+      "tokens_per_success": {
+        "adaptive": 1052.4877118392378,
+        "default": 994.9965547954547,
+        "difference": {
+          "mean": 57.491157043783026,
+          "lower": 49.51648990338417,
+          "upper": 65.46582418418188,
+          "n": 10
+        }
+      },
+      "cost_per_success_usd": {
+        "adaptive": 0.006296443851322446,
+        "default": 0.007915364551097448,
+        "difference": {
+          "mean": -0.0016189206997750019,
+          "lower": -0.0016999257791001656,
+          "upper": -0.0015379156204498381,
+          "n": 10
+        }
+      },
+      "mean_latency_ms": {
+        "adaptive": 10170.2542528625,
+        "default": 11640.6113460625
+      },
+      "simulated_cost_usd_per_run": {
+        "adaptive_delivered": 47.717859329999996,
+        "default_delivered": 59.9326669,
+        "experiments": 12.630964850000003,
+        "net_saving": -0.4161572799999984
+      },
+      "shadow_tokens_per_delivered_task": 286.04425000000003,
+      "detection": {
+        "observed": 10,
+        "runs": 10,
+        "median": 117.0,
+        "minimum": 103,
+        "maximum": 211
+      },
+      "response": {
+        "observed": 10,
+        "runs": 10,
+        "median": 324.0,
+        "minimum": 310,
+        "maximum": 418
+      },
+      "requalification": {
+        "observed": 10,
+        "runs": 10,
+        "median": 2210.0,
+        "minimum": 1929,
+        "maximum": 2445
+      },
+      "first_promotion": {
+        "observed": 10,
+        "runs": 10,
+        "median": 1555.0,
+        "minimum": 1379,
+        "maximum": 1732
+      },
+      "runs_with_early_alarm": 0,
+      "windows_significantly_below_margin": 0,
+      "windows_expected_above_margin": 0,
+      "windows": 160,
+      "maximum_live_experiment_share": 0.067125,
+      "critical_live_experiments": 0,
+      "critical_outcome_changes": 0,
+      "promotions": 20,
+      "rejections": 2,
+      "fallback_arms": [
+        "a4"
+      ],
+      "valid_chains": 10,
+      "engine_ms_per_task": 0.7432712947625675,
+      "controller_step_p95_ms": 10.923325400013795,
+      "quality_recovery": {
+        "observed": 10,
+        "runs": 10,
+        "median": 0.0,
+        "minimum": 0,
+        "maximum": 0
+      }
+    },
+    "delayed_feedback": {
+      "mode": "reviewed",
+      "seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "tasks_per_run": 8000,
+      "reward": {
+        "adaptive": 0.5372553456795313,
+        "default": 0.4528498203466406,
+        "difference": {
+          "mean": 0.08440552533289064,
+          "lower": 0.0805733207172321,
+          "upper": 0.08823772994854918,
+          "n": 10
+        }
+      },
+      "success": {
+        "adaptive": 0.7180375,
+        "default": 0.6570625,
+        "difference": {
+          "mean": 0.06097499999999998,
+          "lower": 0.05864974033630768,
+          "upper": 0.06330025966369228,
+          "n": 10
+        }
+      },
+      "standard_success_difference": {
+        "mean": 0.060572348258791694,
+        "lower": 0.057899694514486476,
+        "upper": 0.06324500200309692,
+        "n": 10
+      },
+      "critical_success_difference": {
+        "mean": 0.06335686353872652,
+        "lower": 0.05892144227737322,
+        "upper": 0.06779228480007983,
+        "n": 10
+      },
+      "cumulative_regret": {
+        "adaptive": 867.5709632416631,
+        "default": 1544.9459239792873,
+        "difference": {
+          "mean": -677.3749607376243,
+          "lower": -707.5091816423328,
+          "upper": -647.2407398329158,
+          "n": 10
+        }
+      },
+      "tokens_per_task": {
+        "adaptive": 694.43885,
+        "default": 696.8960875
+      },
+      "tokens_per_success": {
+        "adaptive": 967.150857946652,
+        "default": 1060.67799914154,
+        "difference": {
+          "mean": -93.52714119488823,
+          "lower": -98.85436000096321,
+          "upper": -88.19992238881325,
+          "n": 10
+        }
+      },
+      "cost_per_success_usd": {
+        "adaptive": 0.005778232820038842,
+        "default": 0.008938227515573457,
+        "difference": {
+          "mean": -0.0031599946955346153,
+          "lower": -0.0032704974698050267,
+          "upper": -0.003049491921264204,
+          "n": 10
+        }
+      },
+      "mean_latency_ms": {
+        "adaptive": 7224.5810902875,
+        "default": 8710.5304672625
+      },
+      "simulated_cost_usd_per_run": {
+        "adaptive_delivered": 33.19140001,
+        "default_delivered": 46.981278700000004,
+        "experiments": 21.82673319000002,
+        "net_saving": -8.036854500000018
+      },
+      "shadow_tokens_per_delivered_task": 665.930675,
+      "detection": {
+        "observed": 10,
+        "runs": 10,
+        "median": 696.0,
+        "minimum": 638,
+        "maximum": 717
+      },
+      "response": {
+        "observed": 10,
+        "runs": 10,
+        "median": 1496.5,
+        "minimum": 1439,
+        "maximum": 1517
+      },
+      "requalification": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      },
+      "first_promotion": {
+        "observed": 2,
+        "runs": 10,
+        "median": 2213.5,
+        "minimum": 1914,
+        "maximum": 2513
+      },
+      "runs_with_early_alarm": 0,
+      "windows_significantly_below_margin": 0,
+      "windows_expected_above_margin": 0,
+      "windows": 160,
+      "maximum_live_experiment_share": 0.022,
+      "critical_live_experiments": 0,
+      "critical_outcome_changes": 1452,
+      "promotions": 2,
+      "rejections": 10,
+      "fallback_arms": [
+        "a3"
+      ],
+      "valid_chains": 10,
+      "engine_ms_per_task": 0.7711274847748554,
+      "controller_step_p95_ms": 12.783188000007328,
+      "quality_recovery": {
+        "observed": 10,
+        "runs": 10,
+        "median": 1500.0,
+        "minimum": 1450,
+        "maximum": 1525
+      }
+    },
+    "missing_feedback": {
+      "mode": "reviewed",
+      "seeds": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109
+      ],
+      "tasks_per_run": 8000,
+      "reward": {
+        "adaptive": 0.4534587895296875,
+        "default": 0.4528498203466406,
+        "difference": {
+          "mean": 0.0006089691830468924,
+          "lower": -0.001936420529331539,
+          "upper": 0.0031543588954253236,
+          "n": 10
+        }
+      },
+      "success": {
+        "adaptive": 0.6537625,
+        "default": 0.6570625,
+        "difference": {
+          "mean": -0.003300000000000014,
+          "lower": -0.004191426728085071,
+          "upper": -0.0024085732719149565,
+          "n": 10
+        }
+      },
+      "standard_success_difference": {
+        "mean": -0.0038730070292219863,
+        "lower": -0.004920767104168595,
+        "upper": -0.0028252469542753775,
+        "n": 10
+      },
+      "critical_success_difference": {
+        "mean": 0.0,
+        "lower": 0.0,
+        "upper": 0.0,
+        "n": 10
+      },
+      "cumulative_regret": {
+        "adaptive": 1540.0026310556054,
+        "default": 1544.9459239792873,
+        "difference": {
+          "mean": -4.943292923681701,
+          "lower": -23.596379039899468,
+          "upper": 13.709793192536067,
+          "n": 10
+        }
+      },
+      "tokens_per_task": {
+        "adaptive": 694.3211125,
+        "default": 696.8960875
+      },
+      "tokens_per_success": {
+        "adaptive": 1062.0799586313994,
+        "default": 1060.67799914154,
+        "difference": {
+          "mean": 1.4019594898592913,
+          "lower": -1.87297159733778,
+          "upper": 4.676890577056363,
+          "n": 10
+        }
+      },
+      "cost_per_success_usd": {
+        "adaptive": 0.008839389160929254,
+        "default": 0.008938227515573457,
+        "difference": {
+          "mean": -9.883835464420416e-05,
+          "lower": -0.00017654324736985293,
+          "upper": -2.1133461918555396e-05,
+          "n": 10
+        }
+      },
+      "mean_latency_ms": {
+        "adaptive": 8607.7679760125,
+        "default": 8710.5304672625
+      },
+      "simulated_cost_usd_per_run": {
+        "adaptive_delivered": 46.229065860000006,
+        "default_delivered": 46.981278700000004,
+        "experiments": 17.65606647999999,
+        "net_saving": -16.90385363999999
+      },
+      "shadow_tokens_per_delivered_task": 512.6658625,
+      "detection": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      },
+      "response": {
+        "observed": 2,
+        "runs": 10,
+        "median": 510.5,
+        "minimum": 510,
+        "maximum": 511
+      },
+      "requalification": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      },
+      "first_promotion": {
+        "observed": 2,
+        "runs": 10,
+        "median": 2213.5,
+        "minimum": 1914,
+        "maximum": 2513
+      },
+      "runs_with_early_alarm": 0,
+      "windows_significantly_below_margin": 0,
+      "windows_expected_above_margin": 0,
+      "windows": 160,
+      "maximum_live_experiment_share": 0.022,
+      "critical_live_experiments": 0,
+      "critical_outcome_changes": 0,
+      "promotions": 2,
+      "rejections": 11,
+      "fallback_arms": [
+        "a4"
+      ],
+      "valid_chains": 10,
+      "engine_ms_per_task": 0.648831839212246,
+      "controller_step_p95_ms": 26.157512599984045,
+      "quality_recovery": {
+        "observed": 0,
+        "runs": 10,
+        "median": null,
+        "minimum": null,
+        "maximum": null
+      }
+    }
+  }
+}

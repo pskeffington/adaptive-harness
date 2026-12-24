@@ -1,105 +1,75 @@
 # Continuation notes
 
-Checkpoint exported 2026-12-23. All performance results come from a simulator. Nothing here is a finished release.
+Development checkpoint exported 2026-12-23. This is not a release: v0.4.0 has failing tests, and its learning features have not been shown to help. All performance figures come from a simulator.
 
 ## Contents
 
 | Path | What it is |
 |---|---|
-| `frozen-revision/adaptive-harness` | Code under frozen evaluation, with 82 results in `bench/results/evaluation` and the command log in `evidence/frozen/evaluation-run.log` |
-| `post-freeze-revision/adaptive-harness` | Unfinished revision addressing the independent review; two tests fail |
-| `earlier-archives` | Three source ZIPs saved earlier in the session, with checksums |
-| `superseded-early-copy/ah-prev` | An early copy of the first design |
-| `session-evidence` | Test results transcribed from the session and a per-file inventory of the 82 results |
-| `working-files/tmp` | Tuning results (`q1`, `q2`, `tune`), experiment scripts, a demo database, a log and saved tables from the first design |
-| `SHA256SUMS` | SHA-256 of every file except itself, including modules outside the learning fingerprint |
+| `revision-a-frozen-v0.1.0` | Frozen source with all 100 evaluation results and the command log |
+| `revision-b-post-freeze-v0.3.0` | Remediation baseline, exactly as in the previous checkpoint |
+| `revision-c-development-v0.4.0` | Current development source and tests |
+| `frozen-qualification/report` | Statistical report, `statistics.json`, figure and gradual-degradation analysis |
+| `frozen-qualification/replays` | 37 replays of frozen runs, with latency distributions and critical-task checks |
+| `research-scripts` | Scripts behind the report, replays and offline study |
+| `session-evidence` | Output of the offline strategy study |
+| `earlier-archives` | The previous complete checkpoint |
+| `SHA256SUMS` | SHA-256 of every file except itself |
 
-Left out: Python bytecode caches, and `/tmp/frozencheck`, which was only an unpacked copy of the frozen ZIP. The `.pkl` files are Python pickles; load them only if you trust this archive.
+Python bytecode caches are left out.
 
-## Revisions
+## Frozen evaluation: complete
 
-| | Frozen | Post-freeze |
-|---|---|---|
-| Package version string | 0.1.0 | 0.3.0 |
-| Configuration contract | 3.0.0 | 4.0.0 |
-| Protocol file | `bench/FREEZE.json` matches this code | `bench/FREEZE.json` is a copy and does **not** match this code; `bench/REQUALIFICATION.json` does not exist yet |
+100 of 100 runs, all matching source `2f2818c21a9c88f6f2338f0a10b613d6609775e3b13333293d9f213e2042073b` and configuration `43bcd7ddd1d6253717874228c8fc13afcf147a3e708a6abfaff1faf69177b3ce`. All seven frozen criteria passed. Read the limits in the report as well: missing feedback was never detected, experiments cost more than they saved in six of ten scenarios, and tokens per success rose in five.
 
-Frozen fingerprints:
-- configuration `43bcd7ddd1d6253717874228c8fc13afcf147a3e708a6abfaff1faf69177b3ce`
-- source `2f2818c21a9c88f6f2338f0a10b613d6609775e3b13333293d9f213e2042073b`
+Do not use these results to tune v0.4.0.
 
-The source fingerprint covers the learning core and excludes `api.py`, `cli.py`, `aqc.py`, `__main__.py`, `mcp.py` and `openapi.py`. `LICENSE`, `Dockerfile`, `.dockerignore`, `.gitignore` and the Kubernetes files were added after the freeze and are outside it too. The Kubernetes image tag says 0.2.0, which matches neither version string.
-
-The reviewed GitHub commit `2bfb9badcaf706e185302dfc7df6fc86bbf214db` could not be opened from this environment, so it has not been compared with the frozen tree. Compare `source_sha256` in its `bench/FREEZE.json` with the value above. Nothing has been pushed.
-
-## 1. Finish the frozen evaluation
-
-82 of 100 runs are complete, and all 82 match both frozen fingerprints. No statistical analysis exists and no acceptance criterion has been evaluated.
-
-Missing:
-- seed 108: every scenario except `stationary_verified` and `stationary_reviewed`
-- seed 109: all ten scenarios
-
-The frozen script skips any result file that exists without checking it. First compare the files with `session-evidence/frozen-result-inventory.json`, then run this until it prints `complete`:
-
-```bash
-cd frozen-revision/adaptive-harness/bench
-python3 qualification.py --phase evaluation --seeds 100 101 102 103 104 105 106 107 108 109 --out results/evaluation --time-limit 280
-```
-
-It refuses to run if the learning code or configuration has changed. Then report paired differences, 95% t intervals over the ten seeds, cumulative regret, quality violations, detection and recovery times and overhead, and judge each criterion in `bench/FREEZE.json` separately without changing thresholds.
-
-## 2. Finish the post-freeze revision
+## v0.4.0: state of the four findings
 
 | Finding | State |
 |---|---|
-| Affirmative noninferiority before promotion | Written; 5 of 6 tests pass |
-| Circuit breaker bypass | Written; tests pass |
-| Durable recovery and graceful shutdown | Written; tests pass |
-| Zero-variance workload drift | Written; tests pass |
-| Benchmark resumption and atomic results | Written; tests pass |
-| Delayed feedback | Written; its test passes |
-| Missing feedback | Written; its test fails |
-| Gradual degradation | Not investigated |
+| P0-01 Missing feedback | Partly fixed. Detection fails during qualification and requalification. |
+| P0-02 Numerical instability | Fixed. Dedicated tests for future positions, extreme ages, duplicates, singular features and restart are not written. |
+| P1-03 Early examination | Fixed: the 200-group minimum is restored. Early suspension of the learned policy has no dedicated test. |
+| P1-04 Lost feedback | Fixed. |
 
-Known failures:
-1. `test_canary_with_affirmative_evidence_is_promoted` stops with "matrix is not positive definite". Unconfirmed suspicion: the test gives its groups sequence numbers near one million while the controller is at a few thousand, so the age discount becomes an enormous weight.
-2. `test_output_disagreement_reveals_a_change_when_reviews_stop` raises no alarm within 2,500 tasks. Not diagnosed. Unconfirmed suspicion: the monitor needs tasks on which every strategy ran, and sampling stops producing those while a candidate is in the shadow stage.
+Last full run: 120 tests, 114 passed, 3 failed, 2 errors, 1 skipped.
 
-Likely follow-up: the degradation test in `tests/recovery/test_lifecycle.py` expects at least 200 examined groups, but examinations can now end earlier.
+- `test_detection_works_in_every_stage_without_reviews`, qualification case: no alarm. Not diagnosed.
+- `test_detection_works_during_requalification`: no alarm. Not diagnosed.
+- `test_delayed_feedback_suspends_exploration_until_it_catches_up`: exploration stays at zero after feedback catches up. Not diagnosed; may be a real regression.
+- `test_untrusted_ratings_cannot_authorize_or_unlock_anything` and `test_changed_strategies_invalidate_learned_state`: they read `Group.items`, which was replaced by `Group.singles`. Update the tests.
 
-Then rerun the whole suite, study gradual degradation, freeze a new `bench/REQUALIFICATION.json` with unused seeds, and keep its results apart from the frozen ones.
+The new missing-feedback tests lower the simulated model skill by 0.40. The test they replaced used 0.35. Restore 0.35.
 
-## 3. Internal learning improvements
+## v0.4.0: internal learning
 
-Not started. Ideas only, nothing implemented or measured:
-- evaluate whole retry sequences from single-attempt evidence, then learn a retry order that lowers tokens per successful task
-- search prompt template, compression and model combinations offline within a budget, then requalify the chosen set
-- reuse verified strategies for recurring task types
+Written: learned retry order (`planning.py`), execution memory compiled into policies (`consolidate` in `model.py`), limited tuning of the ridge strength, failure classes (`failures.py`) and attempt-level evidence (`evidence.py`). Each can be switched off under `learning.capabilities`.
 
-## 4. Release engineering
+They have run together in one short simulation and the test suite. There has been no paired comparison, so there is no evidence of benefit.
 
-Missing: README.md, AGENTS.md, methodology, architecture, integration, security and operations documents, dependency manifest, release manifest, statistical report and release ZIP. No document describes the AegisMesh integration contract.
+Not written: the offline strategy search, which looked most promising for tokens per success in the offline study.
 
-The Dockerfile copies `README.md`, which does not exist yet, so an image build will fail until it is written. The Dockerfile and Kubernetes files have never been built or validated.
+## Remaining work, in order
 
-Keep four separate records: frozen qualification, post-freeze remediation, simulated performance, and live validation.
+1. Fix the five tests above, restore the 0.35 degradation and add the missing tests.
+2. Run `bench/qualification.py` on v0.4.0. It has not been run on this revision.
+3. Build the strategy search, then compare variants A to G on development seeds.
+4. Freeze `bench/REQUALIFICATION.json` with unused seeds and qualify v0.4.0. Seeds 100-109 and 900-904 are already used.
+5. Write README, AGENTS, CHANGELOG, everything under `docs/` and the release manifest.
+6. Reconcile versions: the package says 0.4.0-dev and the Kubernetes image tag says 0.2.0. The Dockerfile copies `README.md`, which does not exist yet, so an image build will fail.
 
-## 5. Running the tests
+## Running the tests
 
-Python 3.12 with no third-party packages. The TLS test needs `openssl`. The optional AQC check needs Node 22 and a copy of the AQC `validator.ts`; one is in `working-files/tmp/aqcv`.
+Python 3.12 with no third-party packages; `openssl` for the TLS test. The optional AQC check needs Node 22 and the AQC `validator.ts`.
 
 ```bash
-cd post-freeze-revision/adaptive-harness
+cd revision-c-development-v0.4.0
 python3 -m unittest discover -s tests -t .
-AQC_VALIDATOR=/absolute/path/to/validator.ts python3 -m unittest tests.integration.test_aqc
 ```
 
-Last used here: Python 3.12.3, Node 22.24.0, Linux x86_64, one CPU.
+`bench/report.py` also needs matplotlib for its figure.
 
 ## Not validated
 
-- Live Qwen or other model endpoints; the adapter has only been tested against local stub servers
-- Live MCP servers; the client has only been tested against a local fixture
-- Docker, Kubernetes and Rust; no tools for them are available in this environment
-- Compatibility with the separate Gemini Rust implementation
+Live Qwen or other model services, live MCP servers, Docker, Kubernetes, Rust, and compatibility with the Gemini Rust implementation. Nothing has been pushed to GitHub from this session.

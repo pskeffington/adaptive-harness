@@ -1,0 +1,6 @@
+*
+!src
+!LICENSE
+!README.md
+!deploy/k8s/harness.json
+**/__pycache__

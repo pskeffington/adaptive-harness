@@ -1,0 +1,80 @@
+{
+ "threshold_nats": 11.5,
+ "assumed_share_of_tasks_observing_the_degraded_model": 0.7,
+ "first_arm_after_event_seed_100": {
+  "a2": 1189,
+  "a3": 616,
+  "a4": 2157,
+  "a5": 50,
+  "a1": 457,
+  "a0": 31
+ },
+ "results": {
+  "abrupt_degradation": {
+   "ramp_tasks": 1,
+   "observed_detection": [
+    87,
+    103,
+    108,
+    114,
+    120,
+    130,
+    134,
+    143,
+    152,
+    202
+   ],
+   "median": 125.0,
+   "information_bound_tasks": 85,
+   "first_attempt_success_drop_at_bound": 0.2575,
+   "first_attempt_success_drop_at_median_detection": 0.2575,
+   "ratio_to_bound": 1.47,
+   "first_alarms": [
+    "model:medium",
+    "model:medium,latency:medium,cost:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium,latency:medium",
+    "model:medium"
+   ],
+   "delivered_success_difference_after_event": 0.00222
+  },
+  "gradual_degradation": {
+   "ramp_tasks": 2000,
+   "observed_detection": [
+    830,
+    887,
+    991,
+    1049,
+    1051,
+    1062,
+    1070,
+    1117,
+    1138,
+    1140
+   ],
+   "median": 1056.5,
+   "information_bound_tasks": 1015,
+   "first_attempt_success_drop_at_bound": 0.1278,
+   "first_attempt_success_drop_at_median_detection": 0.1333,
+   "ratio_to_bound": 1.04,
+   "first_alarms": [
+    "model:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium",
+    "model:medium"
+   ],
+   "delivered_success_difference_after_event": 0.00167
+  }
+ }
+}
