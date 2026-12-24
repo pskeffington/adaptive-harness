@@ -1,0 +1,25 @@
+{
+  "protocol_id": "adaptive-harness-shared-freeze-v1",
+  "base_reference_commit": "cae1890096f4c3864f87af162353224c6b8f7d59",
+  "tuning_seeds": [900, 901, 902],
+  "evaluation_seeds": [100, 101, 102, 103, 104, 105, 106, 107, 108, 109],
+  "tasks_per_run": 8000,
+  "student_t_df": 9,
+  "student_t_crit_95_two_sided": 2.2621571627409915,
+  "quality_noninferiority_lcb": -0.02,
+  "max_experimental_traffic_share": 0.10,
+  "critical_experimental_traffic_share": 0.0,
+  "max_pre_event_false_alarm_rate": 0.05,
+  "scenarios": [
+    {"name": "stationary_verified", "automatically_verified": true, "event": null},
+    {"name": "stationary_reviewed", "automatically_verified": false, "event": null},
+    {"name": "abrupt_degradation", "automatically_verified": true, "event": 4000},
+    {"name": "gradual_degradation", "automatically_verified": true, "event": 3500},
+    {"name": "reference_degradation", "automatically_verified": true, "event": 4000},
+    {"name": "reference_degradation_reviewed", "automatically_verified": false, "event": 4000},
+    {"name": "workload_shift", "automatically_verified": true, "event": 4000},
+    {"name": "simultaneous_change", "automatically_verified": true, "event": 4000},
+    {"name": "delayed_feedback", "automatically_verified": false, "event": 4000},
+    {"name": "missing_feedback", "automatically_verified": false, "event": 4000}
+  ]
+}

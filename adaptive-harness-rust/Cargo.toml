@@ -1,0 +1,18 @@
+[package]
+name = "adaptive-harness-rust"
+version = "0.1.0-m01"
+edition = "2021"
+rust-version = "1.80"
+license = "Apache-2.0"
+description = "Independent Rust Adaptive Harness — Milestone M01 Mathematical, Statistical & Transactional Core"
+
+[dependencies]
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+serde = { version = "1.0.210", features = ["derive"] }
+serde_json = { version = "1.0.128", features = ["preserve_order"] }
+sha2 = "0.10.8"
+thiserror = "1.0.64"
+
+[[bin]]
+name = "verify_m01_fixtures"
+path = "src/bin/verify_m01_fixtures.rs"

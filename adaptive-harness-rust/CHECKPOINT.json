@@ -1,0 +1,25 @@
+{
+  "project": "adaptive-harness-rust",
+  "milestone": "M01",
+  "version": "0.1.0-m01",
+  "base_revision": "greenfield-m01",
+  "shared_protocol_reference": "cae1890096f4c3864f87af162353224c6b8f7d59",
+  "timestamp_utc": "2026-12-23T19:10:00Z",
+  "capabilities": {
+    "rust_compilation": false,
+    "cargo_dependency_resolution": false,
+    "python_execution": true,
+    "file_creation": true,
+    "archive_generation": false,
+    "persistent_storage": false,
+    "statistical_computation": true
+  },
+  "validation_status": {
+    "python_reference_suite": "PASSED (7/7 tests in 0.265s)",
+    "shared_fixtures_generated": "tests/fixtures/m01_numerical_fixtures.json (5882 bytes)",
+    "rust_compilation": "UNEXECUTED (rustc/cargo absent in container)",
+    "rust_qualification": "NOT_QUALIFIED (requires native cargo test + M02/M03 benchmark execution)"
+  },
+  "blocking_correctness_defects": [],
+  "next_milestone": "M02_PAIRED_SIMULATOR_AND_CONTROLLER_LIFECYCLE"
+}
