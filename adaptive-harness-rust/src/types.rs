@@ -1,3 +1,5 @@
+use crate::canonical::canonical_sha256;
+use serde_json::json;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
@@ -288,4 +290,33 @@ impl ObjectiveSpec {
         let p = self.penalty(m)?;
         Ok((q * (1.0 - p)).clamp(0.0, 1.0))
     }
+}
+
+impl ArmSpec {
+    /// Deterministic RFC-8785 SHA-256 strategy fingerprint (excludes runtime `quarantined` flag).
+    pub fn strategy_sha256(&self) -> String {
+        let capabilities: Vec<&String> = self.capabilities.iter().collect();
+        let allowed_tools: Vec<&String> = self.allowed_tools.iter().collect();
+        let val = json!({
+            "arm_id": self.arm_id,
+            "model_id": self.model_id,
+            "template": self.template,
+            "compression": self.compression,
+            "max_output_tokens": self.max_output_tokens,
+            "capabilities": capabilities,
+            "allowed_tools": allowed_tools,
+        });
+        canonical_sha256(&val).expect("ArmSpec fields are finite canonical JSON")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrajectoryAttempt {
+    pub arm_id: String,
+    pub arm_sha256: String,
+    pub passed: bool,
+    pub quality: Option<f64>,
+    pub weight: f64,
+    pub error_class: Option<String>,
+    pub metrics: ExecutionMetrics,
 }

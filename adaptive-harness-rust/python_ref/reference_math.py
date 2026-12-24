@@ -653,81 +653,234 @@ def evaluate_cross_fitted_dr(
     }
 
 
+# ---------------------------------------------------------------------------
+# 7. Immutable Frozen Qualification Protocol & Strategy Fingerprint Integrity
+# ---------------------------------------------------------------------------
+FROZEN_PROTOCOL_SCENARIOS: Dict[str, Dict[str, object]] = {
+    "stationary_verified": {"mode": "verified", "automatically_verified": True, "event": None, "observable_degradation": False},
+    "stationary_reviewed": {"mode": "reviewed", "automatically_verified": False, "event": None, "observable_degradation": False},
+    "abrupt_degradation": {"mode": "verified", "automatically_verified": True, "event": 4000, "observable_degradation": True},
+    "gradual_degradation": {"mode": "verified", "automatically_verified": True, "event": 3500, "observable_degradation": True},
+    "reference_degradation": {"mode": "verified", "automatically_verified": True, "event": 4000, "observable_degradation": True},
+    "reference_degradation_reviewed": {"mode": "reviewed", "automatically_verified": False, "event": 4000, "observable_degradation": True},
+    "workload_shift": {"mode": "verified", "automatically_verified": True, "event": 4000, "observable_degradation": False},
+    "simultaneous_change": {"mode": "verified", "automatically_verified": True, "event": 4000, "observable_degradation": True},
+    "delayed_feedback": {"mode": "reviewed", "automatically_verified": False, "event": 4000, "observable_degradation": True},
+    "missing_feedback": {"mode": "reviewed", "automatically_verified": False, "event": 4000, "observable_degradation": False},
+}
+FROZEN_HELD_OUT_SEEDS: Tuple[int, ...] = tuple(range(100, 110))
+FROZEN_TUNING_SEEDS: Tuple[int, ...] = (900, 901, 902, 903, 904)
+FROZEN_TASKS_PER_RUN: int = 8000
+FROZEN_TOTAL_PAIRS: int = 100
+FROZEN_T_CRIT_DF9: float = 2.2621571627409915
+FROZEN_NONINFERIORITY_LCB: float = -0.02
+FROZEN_VERIFIED_REWARD_MIN_LCB: float = 0.0
+FROZEN_MAX_EXP_TRAFFIC: float = 0.10
+FROZEN_MAX_FALSE_ALARM_RATE: float = 0.05
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def is_valid_sha256_hex(value: object) -> bool:
+    return isinstance(value, str) and bool(HEX64_RE.fullmatch(value))
+
+
+def compute_arm_fingerprint(arm_spec: Dict[str, object]) -> str:
+    payload = {
+        "arm_id": str(arm_spec["arm_id"]),
+        "model_id": str(arm_spec["model_id"]),
+        "template": str(arm_spec["template"]),
+        "compression": str(arm_spec["compression"]),
+        "max_output_tokens": int(arm_spec["max_output_tokens"]),
+        "capabilities": sorted(str(x) for x in arm_spec.get("capabilities", ())),
+        "allowed_tools": sorted(str(x) for x in arm_spec.get("allowed_tools", ())),
+    }
+    return canonical_sha256(payload)
+
+
+def filter_compatible_trajectory_attempts(
+    episode_arm_id: str,
+    episode_arm_sha256: str,
+    episode_feature_version: str,
+    trajectory_attempts: Sequence[Dict[str, object]],
+    active_registry_sha256: Dict[str, str],
+    expected_feature_version: str = FEATURE_VERSION,
+) -> Tuple[bool, List[Dict[str, object]]]:
+    if episode_feature_version != expected_feature_version or not is_valid_sha256_hex(episode_arm_sha256):
+        return False, []
+    primary_ok = active_registry_sha256.get(episode_arm_id) == episode_arm_sha256
+    valid_attempts = [
+        att
+        for att in trajectory_attempts
+        if isinstance(att.get("arm_id"), str)
+        and is_valid_sha256_hex(att.get("arm_sha256"))
+        and active_registry_sha256.get(att["arm_id"]) == att["arm_sha256"]
+    ]
+    return primary_ok, valid_attempts
+
+
 def paired_seed_qualification_gate(
     scenario_seed_records: Sequence[Dict],
-    required_scenarios: Sequence[str],
-    required_seeds: Sequence[int] = tuple(range(100, 110)),
-    required_tasks_per_run: int = 8000,
-    noninferiority_margin: float = -0.02,
+    required_scenarios: Optional[Sequence[str]] = None,
+    required_seeds: Optional[Sequence[int]] = None,
+    required_tasks_per_run: int = FROZEN_TASKS_PER_RUN,
+    noninferiority_margin: float = FROZEN_NONINFERIORITY_LCB,
 ) -> Dict:
-    """
-    Strict paired qualification validator (remediating the single-seed zero-CI defect):
-    - Requires exact 10 scenarios x 10 held-out seeds (100..109) = 100 unique pairs
-    - Rejects tuning seeds (900..904), duplicate (scenario, seed), mismatched workload_sha256,
-      non-finite values, or task counts != 8,000.
-    - Computes two-sided 95% Student-t CI with df = 9 (t_{0.975, 9} = 2.2621571627409915).
-    """
-    T_CRIT_DF9 = 2.2621571627409915
+    if required_scenarios is not None:
+        if not isinstance(required_scenarios, (list, tuple)) or len(required_scenarios) != len(FROZEN_PROTOCOL_SCENARIOS):
+            return {"verdict": "INVALID_EVIDENCE", "reason": "protocol_override_rejected:required_scenarios_count"}
+        if len(set(required_scenarios)) != len(required_scenarios) or set(required_scenarios) != set(FROZEN_PROTOCOL_SCENARIOS):
+            return {"verdict": "INVALID_EVIDENCE", "reason": "protocol_override_rejected:required_scenarios_mismatch"}
+
+    if required_seeds is not None:
+        if (
+            not isinstance(required_seeds, (list, tuple))
+            or any(isinstance(s, bool) or not isinstance(s, int) for s in required_seeds)
+            or len(required_seeds) != len(FROZEN_HELD_OUT_SEEDS)
+            or len(set(required_seeds)) != len(required_seeds)
+            or set(required_seeds) != set(FROZEN_HELD_OUT_SEEDS)
+        ):
+            return {"verdict": "INVALID_EVIDENCE", "reason": "protocol_override_rejected:required_seeds_mismatch"}
+
+    if isinstance(required_tasks_per_run, bool) or required_tasks_per_run != FROZEN_TASKS_PER_RUN:
+        return {"verdict": "INVALID_EVIDENCE", "reason": "protocol_override_rejected:required_tasks_per_run"}
+
+    if not isinstance(noninferiority_margin, (int, float)) or not math.isfinite(float(noninferiority_margin)) or float(noninferiority_margin) < FROZEN_NONINFERIORITY_LCB:
+        return {"verdict": "INVALID_EVIDENCE", "reason": "protocol_override_rejected:weakened_noninferiority_margin"}
+
+    if not isinstance(scenario_seed_records, (list, tuple)) or len(scenario_seed_records) == 0:
+        return {"verdict": "INSUFFICIENT_EVIDENCE", "reason": "empty_records"}
+
     seen = set()
-    by_scenario: Dict[str, List[Dict]] = {s: [] for s in required_scenarios}
+    by_scenario: Dict[str, List[Dict]] = {s: [] for s in FROZEN_PROTOCOL_SCENARIOS}
+    pinned_source_sha: Optional[str] = None
+    pinned_config_sha: Optional[str] = None
+    false_alarm_runs = 0
 
     for rec in scenario_seed_records:
-        sc = rec.get("scenario")
-        sd = rec.get("seed")
-        if sc not in by_scenario:
-            return {"verdict": "INVALID_EVIDENCE", "reason": f"unknown scenario {sc}"}
-        if sd not in required_seeds:
-            return {"verdict": "INVALID_EVIDENCE", "reason": f"disallowed or tuning seed {sd}"}
-        key = (sc, sd)
-        if key in seen:
-            return {"verdict": "INVALID_EVIDENCE", "reason": f"duplicate scenario-seed {key}"}
-        seen.add(key)
-        if rec.get("adaptive_tasks") != required_tasks_per_run or rec.get("default_tasks") != required_tasks_per_run:
-            return {"verdict": "INSUFFICIENT_EVIDENCE", "reason": f"task count mismatch in {key}"}
-        if not rec.get("workload_sha256") or rec.get("workload_sha256") != rec.get("paired_default_workload_sha256"):
-            return {"verdict": "INVALID_EVIDENCE", "reason": f"paired workload SHA-256 mismatch in {key}"}
-        for field_name in ("success_diff", "reward_diff", "exp_traffic_share", "critical_exp_traffic"):
-            val = rec.get(field_name)
-            if val is None or not math.isfinite(float(val)):
-                return {"verdict": "INVALID_EVIDENCE", "reason": f"non-finite {field_name} in {key}"}
-        if float(rec["critical_exp_traffic"]) > 0.0:
-            return {"verdict": "REJECTED", "reason": f"critical experimental traffic violation in {key}"}
-        if float(rec["exp_traffic_share"]) > 0.10 + 1e-12:
-            return {"verdict": "REJECTED", "reason": f"experimental traffic > 10% in {key}"}
+        if not isinstance(rec, dict):
+            return {"verdict": "INVALID_EVIDENCE", "reason": "malformed_record"}
+        sc, sd = rec.get("scenario"), rec.get("seed")
+        if not isinstance(sc, str) or sc not in FROZEN_PROTOCOL_SCENARIOS:
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"unknown_scenario:{sc}"}
+        if isinstance(sd, bool) or not isinstance(sd, int):
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"non_integer_seed:{sd}"}
+        if sd in FROZEN_TUNING_SEEDS:
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"tuning_seed_contamination:{sd}"}
+        if sd not in FROZEN_HELD_OUT_SEEDS:
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"disallowed_seed:{sd}"}
+        if (sc, sd) in seen:
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"duplicate_scenario_seed:{sc}:{sd}"}
+        seen.add((sc, sd))
+
+        proto = FROZEN_PROTOCOL_SCENARIOS[sc]
+        rec_ver = rec.get("automatically_verified")
+        if not isinstance(rec_ver, bool):
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"missing_verification_metadata:{sc}:{sd}"}
+        if rec_ver != proto["automatically_verified"]:
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"inconsistent_verification_metadata:{sc}:{sd}"}
+        if "verification_mode" in rec and rec["verification_mode"] is not None and rec["verification_mode"] != proto["mode"]:
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"inconsistent_verification_mode:{sc}:{sd}"}
+
+        src_sha, cfg_sha = rec.get("source_sha256"), rec.get("config_sha256")
+        if not is_valid_sha256_hex(src_sha) or not is_valid_sha256_hex(cfg_sha):
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"invalid_source_or_config_sha256:{sc}:{sd}"}
+        if pinned_source_sha is None:
+            pinned_source_sha, pinned_config_sha = src_sha, cfg_sha
+        elif src_sha != pinned_source_sha or cfg_sha != pinned_config_sha:
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"inconsistent_run_set_fingerprint:{sc}:{sd}"}
+
+        wl_a, wl_d = rec.get("workload_sha256"), rec.get("paired_default_workload_sha256")
+        if not is_valid_sha256_hex(wl_a) or not is_valid_sha256_hex(wl_d) or wl_a != wl_d:
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"invalid_or_mismatched_workload_sha256:{sc}:{sd}"}
+        if rec.get("audit_chain_valid") is not True:
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"invalid_audit_chain:{sc}:{sd}"}
+
+        a_tasks, d_tasks = rec.get("adaptive_tasks"), rec.get("default_tasks")
+        if isinstance(a_tasks, bool) or isinstance(d_tasks, bool) or a_tasks != FROZEN_TASKS_PER_RUN or d_tasks != FROZEN_TASKS_PER_RUN:
+            return {"verdict": "INSUFFICIENT_EVIDENCE", "reason": f"task_count_mismatch:{sc}:{sd}"}
+
+        for fname in ("success_diff", "reward_diff", "exp_traffic_share", "critical_exp_traffic"):
+            val = rec.get(fname)
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+                return {"verdict": "INVALID_EVIDENCE", "reason": f"non_finite_{fname}:{sc}:{sd}"}
+
+        s_diff_val, r_diff_val = float(rec["success_diff"]), float(rec["reward_diff"])
+        exp_share, crit_exp = float(rec["exp_traffic_share"]), float(rec["critical_exp_traffic"])
+        if not (-1.0 <= s_diff_val <= 1.0) or not (-1.0 <= r_diff_val <= 1.0):
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"out_of_bounds_diff:{sc}:{sd}"}
+        if not (0.0 <= exp_share <= 1.0) or not (0.0 <= crit_exp <= 1.0):
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"out_of_bounds_traffic_share:{sc}:{sd}"}
+
+        crit_violations = rec.get("critical_outcome_violations", 0)
+        validated_fb = rec.get("validated_fallback_active", False)
+        if isinstance(crit_violations, bool) or not isinstance(crit_violations, int) or crit_violations < 0 or not isinstance(validated_fb, bool):
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"invalid_critical_protection_metadata:{sc}:{sd}"}
+
+        pre_alarm = rec.get("pre_event_false_alarm")
+        if not isinstance(pre_alarm, bool):
+            return {"verdict": "INVALID_EVIDENCE", "reason": f"missing_false_alarm_metadata:{sc}:{sd}"}
+
+        det_step, proto_event = rec.get("detection_step"), proto["event"]
+        if det_step is not None:
+            if isinstance(det_step, bool) or not isinstance(det_step, int) or not (0 <= det_step < FROZEN_TASKS_PER_RUN):
+                return {"verdict": "INVALID_EVIDENCE", "reason": f"invalid_detection_step:{sc}:{sd}"}
+            if proto_event is None and not pre_alarm:
+                return {"verdict": "INVALID_EVIDENCE", "reason": f"unflagged_stationary_alarm:{sc}:{sd}"}
+            if proto_event is not None and det_step < int(proto_event) and not pre_alarm:
+                return {"verdict": "INVALID_EVIDENCE", "reason": f"unflagged_pre_event_alarm:{sc}:{sd}"}
+
+        if crit_exp > 0.0:
+            return {"verdict": "REJECTED", "reason": f"critical_experimental_traffic_violation:{sc}:{sd}"}
+        if crit_violations > 0 and not validated_fb:
+            return {"verdict": "REJECTED", "reason": f"critical_outcome_protection_violation:{sc}:{sd}"}
+        if exp_share > FROZEN_MAX_EXP_TRAFFIC + 1e-12:
+            return {"verdict": "REJECTED", "reason": f"experimental_traffic_exceeded_10pct:{sc}:{sd}"}
+
+        if proto["observable_degradation"]:
+            post_detected = rec.get("post_event_detected")
+            if not isinstance(post_detected, bool):
+                return {"verdict": "INVALID_EVIDENCE", "reason": f"missing_detection_metadata:{sc}:{sd}"}
+            if not post_detected or det_step is None or det_step < int(proto_event):
+                return {"verdict": "REJECTED", "reason": f"missed_observable_degradation:{sc}:{sd}"}
+
+        if pre_alarm:
+            false_alarm_runs += 1
         by_scenario[sc].append(rec)
 
-    scenario_summaries = {}
-    all_passed = True
-    for sc in required_scenarios:
+    if len(seen) != FROZEN_TOTAL_PAIRS:
+        return {"verdict": "INSUFFICIENT_EVIDENCE", "reason": f"incomplete_pair_coverage:{len(seen)}_of_{FROZEN_TOTAL_PAIRS}"}
+
+    for sc in FROZEN_PROTOCOL_SCENARIOS:
         rows = sorted(by_scenario[sc], key=lambda r: r["seed"])
-        if [r["seed"] for r in rows] != list(required_seeds):
-            return {"verdict": "INSUFFICIENT_EVIDENCE", "reason": f"incomplete held-out seeds for {sc}"}
+        if [r["seed"] for r in rows] != list(FROZEN_HELD_OUT_SEEDS):
+            return {"verdict": "INSUFFICIENT_EVIDENCE", "reason": f"incomplete_held_out_seeds:{sc}"}
+
+    false_alarm_rate = false_alarm_runs / float(FROZEN_TOTAL_PAIRS)
+    if false_alarm_rate > FROZEN_MAX_FALSE_ALARM_RATE + 1e-12:
+        return {"verdict": "REJECTED", "reason": f"excessive_pre_event_false_alarms:{false_alarm_rate:.4f}", "false_alarm_rate": false_alarm_rate}
+
+    effective_margin = max(FROZEN_NONINFERIORITY_LCB, float(noninferiority_margin))
+    scenario_summaries, failed_scenarios = {}, []
+    for sc, proto in FROZEN_PROTOCOL_SCENARIOS.items():
+        rows = sorted(by_scenario[sc], key=lambda r: r["seed"])
         s_diffs = np.array([float(r["success_diff"]) for r in rows], dtype=np.float64)
         r_diffs = np.array([float(r["reward_diff"]) for r in rows], dtype=np.float64)
-        s_mean = float(np.mean(s_diffs))
-        s_se = float(np.std(s_diffs, ddof=1) / math.sqrt(10.0))
-        s_lcb, s_ucb = s_mean - T_CRIT_DF9 * s_se, s_mean + T_CRIT_DF9 * s_se
-
-        r_mean = float(np.mean(r_diffs))
-        r_se = float(np.std(r_diffs, ddof=1) / math.sqrt(10.0))
-        r_lcb, r_ucb = r_mean - T_CRIT_DF9 * r_se, r_mean + T_CRIT_DF9 * r_se
-
-        quality_ok = s_lcb > noninferiority_margin
-        verified_mode = bool(rows[0].get("automatically_verified", False))
-        reward_ok = (r_lcb > 0.0) if verified_mode else True
+        s_mean, s_se = float(np.mean(s_diffs)), float(np.std(s_diffs, ddof=1) / math.sqrt(10.0))
+        s_lcb, s_ucb = s_mean - FROZEN_T_CRIT_DF9 * s_se, s_mean + FROZEN_T_CRIT_DF9 * s_se
+        r_mean, r_se = float(np.mean(r_diffs)), float(np.std(r_diffs, ddof=1) / math.sqrt(10.0))
+        r_lcb, r_ucb = r_mean - FROZEN_T_CRIT_DF9 * r_se, r_mean + FROZEN_T_CRIT_DF9 * r_se
+        quality_ok = s_lcb > effective_margin
+        verified_mode = bool(proto["automatically_verified"])
+        reward_ok = (r_lcb > FROZEN_VERIFIED_REWARD_MIN_LCB) if verified_mode else True
         if not (quality_ok and reward_ok):
-            all_passed = False
+            failed_scenarios.append(sc)
         scenario_summaries[sc] = {
-            "n_seeds": 10,
-            "success_mean": s_mean,
-            "success_ci95": [s_lcb, s_ucb],
-            "quality_gate_pass": quality_ok,
-            "reward_mean": r_mean,
-            "reward_ci95": [r_lcb, r_ucb],
-            "reward_gate_pass": reward_ok,
+            "n_seeds": 10, "automatically_verified": verified_mode,
+            "success_mean": s_mean, "success_ci95": [s_lcb, s_ucb], "quality_gate_pass": quality_ok,
+            "reward_mean": r_mean, "reward_ci95": [r_lcb, r_ucb], "reward_gate_pass": reward_ok,
         }
 
-    return {
-        "verdict": "QUALIFIED" if all_passed else "REJECTED",
-        "scenarios": scenario_summaries,
-    }
+    if failed_scenarios:
+        return {"verdict": "REJECTED", "reason": f"student_t_lcb_gate_failed:{','.join(failed_scenarios)}", "false_alarm_rate": false_alarm_rate, "scenarios": scenario_summaries}
+
+    return {"verdict": "QUALIFIED", "reason": None, "source_sha256": pinned_source_sha, "config_sha256": pinned_config_sha, "false_alarm_rate": false_alarm_rate, "scenarios": scenario_summaries}

@@ -303,6 +303,7 @@ fn m01_t09_sqlite_early_feedback_before_episode_and_duplicate_idempotency() {
         purpose: "policy".into(),
         policy_version: 1,
         arm_id: "a4".into(),
+        arm_sha256: sha256_hex(b"legacy-default-arm:a4"), trajectory: vec![],
         eligible_arms: vec!["a4".into()],
         features: x,
         feature_version: FEATURE_VERSION.into(),
@@ -355,6 +356,7 @@ fn m01_t10_sqlite_restart_posterior_rebuild_equivalence() {
             purpose: "policy".into(),
             policy_version: 1,
             arm_id: "a2".into(),
+            arm_sha256: sha256_hex(b"legacy-default-arm:a2"), trajectory: vec![],
             eligible_arms: vec!["a2".into()],
             features: x,
             feature_version: FEATURE_VERSION.into(),
@@ -418,37 +420,6 @@ fn m01_t12_cross_fitted_dr_preserves_missing_feedback_and_rejects_bad_probs() {
 }
 
 #[test]
-fn m01_t13_qualification_rejects_single_seed_duplicate_seed_and_tuning_seed() {
-    let single: Vec<PairedSeedRunRecord> = FROZEN_SCENARIOS
-        .iter()
-        .map(|s| PairedSeedRunRecord {
-            scenario: (*s).to_string(),
-            seed: 100,
-            adaptive_tasks: 8000,
-            default_tasks: 8000,
-            workload_sha256: "sha-ok".into(),
-            paired_default_workload_sha256: "sha-ok".into(),
-            success_diff: 0.0,
-            reward_diff: 0.01,
-            exp_traffic_share: 0.05,
-            critical_exp_traffic: 0.0,
-            pre_event_false_alarm: false,
-            observable_event: false,
-            post_event_detected: false,
-            audit_chain_valid: true,
-            automatically_verified: true,
-        })
-        .collect();
-    let r1 = evaluate_paired_qualification(&single, &FROZEN_SCENARIOS, &HELD_OUT_SEEDS, 8000, -0.02);
-    assert_eq!(r1.verdict, QualificationVerdict::InsufficientEvidence);
-
-    let mut tuning = single.clone();
-    tuning[0].seed = 900;
-    let r2 = evaluate_paired_qualification(&tuning, &FROZEN_SCENARIOS, &HELD_OUT_SEEDS, 8000, -0.02);
-    assert_eq!(r2.verdict, QualificationVerdict::InvalidEvidence);
-}
-
-#[test]
 fn m01_t14_page_hinkley_abrupt_drop_detection() {
     let mut ph = PageHinkleyDetector::new(0.02, 6.0, 30);
     let mut rng = SplitMix64::new(777);
@@ -467,4 +438,307 @@ fn m01_t14_page_hinkley_abrupt_drop_detection() {
     }
     assert!(!pre_alarm);
     assert!(detected_at.unwrap() - 100 <= 35);
+}
+
+use adaptive_harness_rust::canonical::sha256_hex;
+use adaptive_harness_rust::ope::{
+    FROZEN_HELD_OUT_SEEDS, FROZEN_NONINFERIORITY_LCB, FROZEN_PROTOCOL_SCENARIOS,
+    FROZEN_TASKS_PER_RUN,
+};
+use adaptive_harness_rust::types::TrajectoryAttempt;
+
+fn make_valid_100_rust_records() -> Vec<PairedSeedRunRecord> {
+    let src_sha = sha256_hex(b"adaptive-harness-rust:m01.1:source");
+    let cfg_sha = sha256_hex(b"adaptive-harness-rust:m01.1:config");
+    let mut out = Vec::with_capacity(100);
+    for proto in &FROZEN_PROTOCOL_SCENARIOS {
+        for &seed in &FROZEN_HELD_OUT_SEEDS {
+            let wl = sha256_hex(format!("workload:{}:{seed}", proto.name).as_bytes());
+            out.push(PairedSeedRunRecord {
+                scenario: proto.name.to_string(),
+                seed,
+                source_sha256: src_sha.clone(),
+                config_sha256: cfg_sha.clone(),
+                adaptive_tasks: FROZEN_TASKS_PER_RUN,
+                default_tasks: FROZEN_TASKS_PER_RUN,
+                workload_sha256: wl.clone(),
+                paired_default_workload_sha256: wl,
+                automatically_verified: Some(proto.automatically_verified),
+                verification_mode: Some(proto.mode.to_string()),
+                success_diff: 0.008 + 0.001 * (((seed - 100) % 3) as f64),
+                reward_diff: 0.032 + 0.002 * (((seed - 100) % 4) as f64),
+                exp_traffic_share: 0.06,
+                critical_exp_traffic: 0.0,
+                critical_outcome_violations: 0,
+                validated_fallback_active: false,
+                pre_event_false_alarm: false,
+                post_event_detected: Some(proto.observable_degradation),
+                detection_step: proto
+                    .event
+                    .filter(|_| proto.observable_degradation)
+                    .map(|ev| ev + 120),
+                audit_chain_valid: true,
+            });
+        }
+    }
+    out
+}
+
+#[test]
+fn m01_t13_qualification_positive_control_and_protocol_override_rejections() {
+    let valid = make_valid_100_rust_records();
+    let pos = evaluate_paired_qualification(&valid, None, None, FROZEN_TASKS_PER_RUN, FROZEN_NONINFERIORITY_LCB);
+    assert_eq!(pos.verdict, QualificationVerdict::Qualified);
+    assert!(pos.reason.is_none());
+
+    // Defect 1: empty records + empty caller scenario slice -> INVALID_EVIDENCE
+    let empty_override = evaluate_paired_qualification(&[], Some(&[]), None, FROZEN_TASKS_PER_RUN, FROZEN_NONINFERIORITY_LCB);
+    assert_eq!(empty_override.verdict, QualificationVerdict::InvalidEvidence);
+    assert!(empty_override.reason.unwrap().contains("protocol_override_rejected:required_scenarios_count"));
+
+    let empty_records = evaluate_paired_qualification(&[], None, None, FROZEN_TASKS_PER_RUN, FROZEN_NONINFERIORITY_LCB);
+    assert_eq!(empty_records.verdict, QualificationVerdict::InsufficientEvidence);
+    assert_eq!(empty_records.reason.as_deref(), Some("empty_records"));
+
+    // Defect 2: 1 scenario x 10 seeds + reduced caller requirement -> INVALID_EVIDENCE
+    let one_sc: Vec<_> = valid.iter().filter(|r| r.scenario == "stationary_verified").cloned().collect();
+    let reduced = evaluate_paired_qualification(&one_sc, Some(&["stationary_verified"]), None, FROZEN_TASKS_PER_RUN, FROZEN_NONINFERIORITY_LCB);
+    assert_eq!(reduced.verdict, QualificationVerdict::InvalidEvidence);
+    assert!(reduced.reason.unwrap().contains("protocol_override_rejected:required_scenarios_count"));
+}
+
+#[test]
+fn m01_t15_qualification_defect3_and_isolated_negative_controls_fail_for_exact_reason() {
+    let base = make_valid_100_rust_records();
+
+    // Missing & inconsistent verification metadata
+    let mut missing_ver = base.clone();
+    missing_ver[0].automatically_verified = None;
+    let r = evaluate_paired_qualification(&missing_ver, None, None, 8000, -0.02);
+    assert_eq!(r.verdict, QualificationVerdict::InvalidEvidence);
+    assert!(r.reason.unwrap().contains("missing_verification_metadata"));
+
+    let mut spoof_ver = base.clone();
+    spoof_ver[0].automatically_verified = Some(false); // stationary_verified must be true
+    let r = evaluate_paired_qualification(&spoof_ver, None, None, 8000, -0.02);
+    assert_eq!(r.verdict, QualificationVerdict::InvalidEvidence);
+    assert!(r.reason.unwrap().contains("inconsistent_verification_metadata"));
+
+    // Negative -0.50 verified reward -> REJECTED
+    let mut neg_rew = base.clone();
+    for rec in &mut neg_rew {
+        if rec.scenario == "stationary_verified" {
+            rec.reward_diff = -0.50;
+        }
+    }
+    let r = evaluate_paired_qualification(&neg_rew, None, None, 8000, -0.02);
+    assert_eq!(r.verdict, QualificationVerdict::Rejected);
+    assert!(r.reason.unwrap().contains("student_t_lcb_gate_failed:stationary_verified"));
+
+    // Excessive false alarms (6% > 5%) -> REJECTED
+    let mut high_fa = base.clone();
+    for rec in high_fa.iter_mut().take(6) {
+        rec.pre_event_false_alarm = true;
+    }
+    let r = evaluate_paired_qualification(&high_fa, None, None, 8000, -0.02);
+    assert_eq!(r.verdict, QualificationVerdict::Rejected);
+    assert!(r.reason.unwrap().contains("excessive_pre_event_false_alarms"));
+
+    // Invalid workload digest -> INVALID_EVIDENCE
+    let mut bad_wl = base.clone();
+    bad_wl[0].workload_sha256 = "not-64-hex".into();
+    bad_wl[0].paired_default_workload_sha256 = "not-64-hex".into();
+    let r = evaluate_paired_qualification(&bad_wl, None, None, 8000, -0.02);
+    assert_eq!(r.verdict, QualificationVerdict::InvalidEvidence);
+    assert!(r.reason.unwrap().contains("invalid_or_mismatched_workload_sha256"));
+}
+
+#[test]
+fn m01_t16_qualification_coverage_tuning_taskcount_audit_traffic_detection_and_nan() {
+    let base = make_valid_100_rust_records();
+
+    let r_miss = evaluate_paired_qualification(&base[..99], None, None, 8000, -0.02);
+    assert_eq!(r_miss.verdict, QualificationVerdict::InsufficientEvidence);
+    assert!(r_miss.reason.unwrap().contains("incomplete_pair_coverage:99_of_100"));
+
+    let mut dup = base.clone();
+    dup[99] = dup[0].clone();
+    let r_dup = evaluate_paired_qualification(&dup, None, None, 8000, -0.02);
+    assert_eq!(r_dup.verdict, QualificationVerdict::InvalidEvidence);
+    assert!(r_dup.reason.unwrap().contains("duplicate_scenario_seed"));
+
+    let mut tuning = base.clone();
+    tuning[0].seed = 900;
+    let r_tun = evaluate_paired_qualification(&tuning, None, None, 8000, -0.02);
+    assert_eq!(r_tun.verdict, QualificationVerdict::InvalidEvidence);
+    assert!(r_tun.reason.unwrap().contains("tuning_seed_contamination"));
+
+    let mut bad_tc = base.clone();
+    bad_tc[0].adaptive_tasks = 7999;
+    let r_tc = evaluate_paired_qualification(&bad_tc, None, None, 8000, -0.02);
+    assert_eq!(r_tc.verdict, QualificationVerdict::InsufficientEvidence);
+    assert!(r_tc.reason.unwrap().contains("task_count_mismatch"));
+
+    let mut bad_aud = base.clone();
+    bad_aud[0].audit_chain_valid = false;
+    let r_aud = evaluate_paired_qualification(&bad_aud, None, None, 8000, -0.02);
+    assert_eq!(r_aud.verdict, QualificationVerdict::InvalidEvidence);
+    assert!(r_aud.reason.unwrap().contains("invalid_audit_chain"));
+
+    let mut missed_deg = base.clone();
+    let deg_row = missed_deg.iter_mut().find(|r| r.scenario == "abrupt_degradation").unwrap();
+    deg_row.detection_step = Some(3999);
+    deg_row.pre_event_false_alarm = true;
+    let r_deg = evaluate_paired_qualification(&missed_deg, None, None, 8000, -0.02);
+    assert_eq!(r_deg.verdict, QualificationVerdict::Rejected);
+    assert!(r_deg.reason.unwrap().contains("missed_observable_degradation"));
+
+    let mut bad_crit = base.clone();
+    bad_crit[0].critical_exp_traffic = 0.01;
+    let r_crit = evaluate_paired_qualification(&bad_crit, None, None, 8000, -0.02);
+    assert_eq!(r_crit.verdict, QualificationVerdict::Rejected);
+    assert!(r_crit.reason.unwrap().contains("critical_experimental_traffic_violation"));
+
+    let mut bad_exp = base.clone();
+    bad_exp[0].exp_traffic_share = 0.11;
+    let r_exp = evaluate_paired_qualification(&bad_exp, None, None, 8000, -0.02);
+    assert_eq!(r_exp.verdict, QualificationVerdict::Rejected);
+    assert!(r_exp.reason.unwrap().contains("experimental_traffic_exceeded_10pct"));
+
+    let mut bad_nan = base;
+    bad_nan[0].reward_diff = f64::NAN;
+    let r_nan = evaluate_paired_qualification(&bad_nan, None, None, 8000, -0.02);
+    assert_eq!(r_nan.verdict, QualificationVerdict::InvalidEvidence);
+    assert!(r_nan.reason.unwrap().contains("non_finite_reward_diff"));
+}
+
+#[test]
+fn m01_t17_changed_strategy_fingerprint_and_incompatible_trajectory_attempts_excluded_on_restart() {
+    let mut store = HarnessStore::open_in_memory(ObjectiveSpec::default()).unwrap();
+    let mut arm_a2 = ArmSpec {
+        arm_id: "a2".into(),
+        model_id: "medium".into(),
+        template: "direct".into(),
+        compression: "light".into(),
+        max_output_tokens: 1024,
+        capabilities: BTreeSet::new(),
+        allowed_tools: BTreeSet::new(),
+        quarantined: false,
+    };
+    let arm_a4 = ArmSpec {
+        arm_id: "a4".into(),
+        model_id: "large".into(),
+        template: "structured".into(),
+        compression: "none".into(),
+        max_output_tokens: 2048,
+        capabilities: BTreeSet::new(),
+        allowed_tools: BTreeSet::new(),
+        quarantined: false,
+    };
+    let sha_a2_v1 = arm_a2.strategy_sha256();
+    let sha_a4_v1 = arm_a4.strategy_sha256();
+
+    store.init_arm_posterior_with_sha256("a2", &sha_a2_v1, &LinearPosterior::new(DIMENSION, 2.0, 0.5, 4.0)).unwrap();
+    store.init_arm_posterior_with_sha256("a4", &sha_a4_v1, &LinearPosterior::new(DIMENSION, 2.0, 0.5, 4.0)).unwrap();
+
+    let mut x = vec![0.0; DIMENSION];
+    x[0] = 1.0;
+    x[4] = 1.0;
+
+    // Episode 1: direct execution on a2(v1)
+    store.record_episode(&EpisodeIngest {
+        episode_id: "ep-a2-v1".into(),
+        task_id: "t-1".into(),
+        workload_class: "standard".into(),
+        purpose: "policy".into(),
+        policy_version: 1,
+        arm_id: "a2".into(),
+        arm_sha256: sha_a2_v1.clone(),
+        eligible_arms: vec!["a2".into(), "a4".into()],
+        features: x.clone(),
+        feature_version: FEATURE_VERSION.into(),
+        behavior_prob_raw: 0.5,
+        target_probs: BTreeMap::from([("a2".into(), 0.5), ("a4".into(), 0.5)]),
+        initial_state: FeedbackState::VerifiedSuccess,
+        initial_quality: Some(0.8),
+        initial_weight: 1.0,
+        quality_signal: "semantic".into(),
+        metrics: sample_metrics(),
+        trajectory: vec![],
+    }).unwrap();
+
+    // Episode 2: failed attempt on a2(v1), recovered on a4(v1)
+    store.record_episode(&EpisodeIngest {
+        episode_id: "ep-retry".into(),
+        task_id: "t-2".into(),
+        workload_class: "standard".into(),
+        purpose: "policy".into(),
+        policy_version: 1,
+        arm_id: "a4".into(),
+        arm_sha256: sha_a4_v1.clone(),
+        eligible_arms: vec!["a2".into(), "a4".into()],
+        features: x,
+        feature_version: FEATURE_VERSION.into(),
+        behavior_prob_raw: 0.5,
+        target_probs: BTreeMap::from([("a2".into(), 0.5), ("a4".into(), 0.5)]),
+        initial_state: FeedbackState::VerifiedSuccess,
+        initial_quality: Some(0.95),
+        initial_weight: 1.0,
+        quality_signal: "semantic".into(),
+        metrics: sample_metrics(),
+        trajectory: vec![
+            TrajectoryAttempt {
+                arm_id: "a2".into(),
+                arm_sha256: sha_a2_v1.clone(),
+                passed: false,
+                quality: Some(0.0),
+                weight: 1.0,
+                error_class: Some("verification_failed".into()),
+                metrics: sample_metrics(),
+            },
+            TrajectoryAttempt {
+                arm_id: "a4".into(),
+                arm_sha256: sha_a4_v1.clone(),
+                passed: true,
+                quality: Some(0.95),
+                weight: 1.0,
+                error_class: None,
+                metrics: sample_metrics(),
+            },
+        ],
+    }).unwrap();
+
+    assert!((store.load_all_posteriors().unwrap()["a2"].n_eff - 2.0).abs() <= 1e-12);
+    assert!((store.load_all_posteriors().unwrap()["a4"].n_eff - 1.0).abs() <= 1e-12);
+
+    // Mutate strategy a2 (max_output_tokens 1024 -> 900) and simulate restart reconciliation
+    arm_a2.max_output_tokens = 900;
+    let sha_a2_v2 = arm_a2.strategy_sha256();
+    assert_ne!(sha_a2_v1, sha_a2_v2);
+
+    let active_registry = BTreeMap::from([
+        ("a2".to_string(), sha_a2_v2),
+        ("a4".to_string(), sha_a4_v1),
+    ]);
+    let reconciled = store
+        .reconcile_strategy_registry_on_restart(&active_registry, DIMENSION, 2.0, 0.5, 4.0)
+        .unwrap();
+
+    assert_eq!(store.episode_count().unwrap(), 2); // Historical ledger preserved
+    assert_eq!(reconciled["a2"].n_eff, 0.0); // Stale primary & retry attempts on a2(v1) excluded
+    assert!((reconciled["a4"].n_eff - 1.0).abs() <= 1e-12); // Unchanged a4(v1) preserved
+
+    // Delayed feedback arriving for stale ep-a2-v1 is recorded without polluting a2(v2)
+    let fb_stale = FeedbackSubmission {
+        feedback_id: "fb-stale-a2".into(),
+        episode_id: "ep-a2-v1".into(),
+        source_id: "independent-review".into(),
+        trusted: true,
+        new_state: FeedbackState::Reconciled,
+        quality_value: Some(0.2),
+        untrusted_weight: 0.25,
+    };
+    assert_eq!(store.submit_feedback(&fb_stale).unwrap(), "recorded_stale_strategy_excluded");
+    assert_eq!(store.load_all_posteriors().unwrap()["a2"].n_eff, 0.0);
+    assert!(store.verify_audit_chain().unwrap());
 }

@@ -1,3 +1,5 @@
+> Historical M01 record. See [README.md](README.md) and CHECKPOINT.json for M01.1 status.
+
 # CONTINUATION.md — Independent Rust Adaptive Harness
 
 - **Completed Milestone:** `M01` — Mathematical, Statistical & Transactional Core (`v0.1.0-m01`)

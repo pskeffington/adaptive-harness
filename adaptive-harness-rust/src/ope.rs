@@ -234,36 +234,151 @@ pub fn evaluate_cross_fitted_dr(
     })
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct FrozenScenarioSpec {
+    pub name: &'static str,
+    pub mode: &'static str,
+    pub automatically_verified: bool,
+    pub event: Option<usize>,
+    pub observable_degradation: bool,
+}
+
+pub const FROZEN_PROTOCOL_SCENARIOS: [FrozenScenarioSpec; 10] = [
+    FrozenScenarioSpec {
+        name: "stationary_verified",
+        mode: "verified",
+        automatically_verified: true,
+        event: None,
+        observable_degradation: false,
+    },
+    FrozenScenarioSpec {
+        name: "stationary_reviewed",
+        mode: "reviewed",
+        automatically_verified: false,
+        event: None,
+        observable_degradation: false,
+    },
+    FrozenScenarioSpec {
+        name: "abrupt_degradation",
+        mode: "verified",
+        automatically_verified: true,
+        event: Some(4000),
+        observable_degradation: true,
+    },
+    FrozenScenarioSpec {
+        name: "gradual_degradation",
+        mode: "verified",
+        automatically_verified: true,
+        event: Some(3500),
+        observable_degradation: true,
+    },
+    FrozenScenarioSpec {
+        name: "reference_degradation",
+        mode: "verified",
+        automatically_verified: true,
+        event: Some(4000),
+        observable_degradation: true,
+    },
+    FrozenScenarioSpec {
+        name: "reference_degradation_reviewed",
+        mode: "reviewed",
+        automatically_verified: false,
+        event: Some(4000),
+        observable_degradation: true,
+    },
+    FrozenScenarioSpec {
+        name: "workload_shift",
+        mode: "verified",
+        automatically_verified: true,
+        event: Some(4000),
+        observable_degradation: false,
+    },
+    FrozenScenarioSpec {
+        name: "simultaneous_change",
+        mode: "verified",
+        automatically_verified: true,
+        event: Some(4000),
+        observable_degradation: true,
+    },
+    FrozenScenarioSpec {
+        name: "delayed_feedback",
+        mode: "reviewed",
+        automatically_verified: false,
+        event: Some(4000),
+        observable_degradation: true,
+    },
+    FrozenScenarioSpec {
+        name: "missing_feedback",
+        mode: "reviewed",
+        automatically_verified: false,
+        event: Some(4000),
+        observable_degradation: false,
+    },
+];
+
+pub const FROZEN_HELD_OUT_SEEDS: [u32; 10] = [100, 101, 102, 103, 104, 105, 106, 107, 108, 109];
+pub const FROZEN_TUNING_SEEDS: [u32; 5] = [900, 901, 902, 903, 904];
+pub const FROZEN_TASKS_PER_RUN: usize = 8000;
+pub const FROZEN_TOTAL_PAIRS: usize = 100;
+pub const FROZEN_NONINFERIORITY_LCB: f64 = -0.02;
+pub const FROZEN_VERIFIED_REWARD_MIN_LCB: f64 = 0.0;
+pub const FROZEN_MAX_EXP_TRAFFIC: f64 = 0.10;
+pub const FROZEN_MAX_FALSE_ALARM_RATE: f64 = 0.05;
+
+#[inline]
+pub fn is_valid_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PairedSeedRunRecord {
     pub scenario: String,
     pub seed: u32,
+    pub source_sha256: String,
+    pub config_sha256: String,
     pub adaptive_tasks: usize,
     pub default_tasks: usize,
     pub workload_sha256: String,
     pub paired_default_workload_sha256: String,
+    /// Must explicitly match the immutable protocol for `scenario` (`None` or mismatch => `InvalidEvidence`).
+    pub automatically_verified: Option<bool>,
+    pub verification_mode: Option<String>,
     pub success_diff: f64,
     pub reward_diff: f64,
     pub exp_traffic_share: f64,
     pub critical_exp_traffic: f64,
+    pub critical_outcome_violations: usize,
+    pub validated_fallback_active: bool,
     pub pre_event_false_alarm: bool,
-    pub observable_event: bool,
-    pub post_event_detected: bool,
+    pub post_event_detected: Option<bool>,
+    pub detection_step: Option<usize>,
     pub audit_chain_valid: bool,
-    pub automatically_verified: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum QualificationVerdict {
-    Qualified,
-    Rejected,
-    InsufficientEvidence,
     InvalidEvidence,
+    InsufficientEvidence,
+    Rejected,
+    Qualified,
+}
+
+impl QualificationVerdict {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::InvalidEvidence => "INVALID_EVIDENCE",
+            Self::InsufficientEvidence => "INSUFFICIENT_EVIDENCE",
+            Self::Rejected => "REJECTED",
+            Self::Qualified => "QUALIFIED",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScenarioQualificationSummary {
     pub n_seeds: usize,
+    pub automatically_verified: bool,
     pub success_mean: f64,
     pub success_ci95: [f64; 2],
     pub quality_gate_pass: bool,
@@ -276,155 +391,401 @@ pub struct ScenarioQualificationSummary {
 pub struct QualificationReport {
     pub verdict: QualificationVerdict,
     pub reason: Option<String>,
+    pub source_sha256: Option<String>,
+    pub config_sha256: Option<String>,
+    pub false_alarm_rate: Option<f64>,
     pub scenarios: BTreeMap<String, ScenarioQualificationSummary>,
 }
 
+impl QualificationReport {
+    fn fail(verdict: QualificationVerdict, reason: impl Into<String>) -> Self {
+        Self {
+            verdict,
+            reason: Some(reason.into()),
+            source_sha256: None,
+            config_sha256: None,
+            false_alarm_rate: None,
+            scenarios: BTreeMap::new(),
+        }
+    }
+}
+
+/// Immutable 10-scenario x 10-held-out-seed paired Student-t qualification gate.
+/// Caller-supplied arguments cannot reduce scenario coverage, seed coverage, task counts,
+/// or noninferiority bounds; any weakened or mismatched protocol argument returns `InvalidEvidence`.
 pub fn evaluate_paired_qualification(
     records: &[PairedSeedRunRecord],
-    required_scenarios: &[&str],
-    required_seeds: &[u32],
-    required_tasks_per_run: usize,
-    noninferiority_margin: f64,
+    caller_scenarios: Option<&[&str]>,
+    caller_seeds: Option<&[u32]>,
+    caller_tasks_per_run: usize,
+    caller_noninferiority_margin: f64,
 ) -> QualificationReport {
-    if required_seeds.len() != 10 {
+    let expected_scenarios: BTreeSet<&str> =
+        FROZEN_PROTOCOL_SCENARIOS.iter().map(|s| s.name).collect();
+    let expected_seeds: BTreeSet<u32> = FROZEN_HELD_OUT_SEEDS.iter().copied().collect();
+
+    if let Some(sc_slice) = caller_scenarios {
+        if sc_slice.len() != FROZEN_PROTOCOL_SCENARIOS.len() {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                "protocol_override_rejected:required_scenarios_count",
+            );
+        }
+        let provided: BTreeSet<&str> = sc_slice.iter().copied().collect();
+        if provided.len() != sc_slice.len() || provided != expected_scenarios {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                "protocol_override_rejected:required_scenarios_mismatch",
+            );
+        }
+    }
+
+    if let Some(sd_slice) = caller_seeds {
+        if sd_slice.len() != FROZEN_HELD_OUT_SEEDS.len() {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                "protocol_override_rejected:required_seeds_mismatch",
+            );
+        }
+        let provided: BTreeSet<u32> = sd_slice.iter().copied().collect();
+        if provided.len() != sd_slice.len() || provided != expected_seeds {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                "protocol_override_rejected:required_seeds_mismatch",
+            );
+        }
+    }
+
+    if caller_tasks_per_run != FROZEN_TASKS_PER_RUN {
+        return QualificationReport::fail(
+            QualificationVerdict::InvalidEvidence,
+            "protocol_override_rejected:required_tasks_per_run",
+        );
+    }
+
+    if !caller_noninferiority_margin.is_finite()
+        || caller_noninferiority_margin < FROZEN_NONINFERIORITY_LCB
+    {
+        return QualificationReport::fail(
+            QualificationVerdict::InvalidEvidence,
+            "protocol_override_rejected:weakened_noninferiority_margin",
+        );
+    }
+
+    if records.is_empty() {
+        return QualificationReport::fail(QualificationVerdict::InsufficientEvidence, "empty_records");
+    }
+
+    let proto_map: BTreeMap<&str, FrozenScenarioSpec> = FROZEN_PROTOCOL_SCENARIOS
+        .iter()
+        .map(|s| (s.name, *s))
+        .collect();
+    let mut seen_pairs: BTreeSet<(String, u32)> = BTreeSet::new();
+    let mut by_scenario: BTreeMap<&str, Vec<&PairedSeedRunRecord>> = FROZEN_PROTOCOL_SCENARIOS
+        .iter()
+        .map(|s| (s.name, Vec::with_capacity(10)))
+        .collect();
+
+    let mut pinned_source_sha: Option<&str> = None;
+    let mut pinned_config_sha: Option<&str> = None;
+    let mut false_alarm_runs = 0usize;
+
+    for rec in records {
+        let Some(proto) = proto_map.get(rec.scenario.as_str()).copied() else {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!("unknown_scenario:{}", rec.scenario),
+            );
+        };
+
+        if FROZEN_TUNING_SEEDS.contains(&rec.seed) {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!("tuning_seed_contamination:{}", rec.seed),
+            );
+        }
+        if !expected_seeds.contains(&rec.seed) {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!("disallowed_seed:{}", rec.seed),
+            );
+        }
+        if !seen_pairs.insert((rec.scenario.clone(), rec.seed)) {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!("duplicate_scenario_seed:{}:{}", rec.scenario, rec.seed),
+            );
+        }
+
+        // Verification metadata must be explicitly present and match the immutable protocol
+        match rec.automatically_verified {
+            None => {
+                return QualificationReport::fail(
+                    QualificationVerdict::InvalidEvidence,
+                    format!("missing_verification_metadata:{}:{}", rec.scenario, rec.seed),
+                );
+            }
+            Some(v) if v != proto.automatically_verified => {
+                return QualificationReport::fail(
+                    QualificationVerdict::InvalidEvidence,
+                    format!(
+                        "inconsistent_verification_metadata:{}:{}",
+                        rec.scenario, rec.seed
+                    ),
+                );
+            }
+            Some(_) => {}
+        }
+        if let Some(mode) = rec.verification_mode.as_deref() {
+            if mode != proto.mode {
+                return QualificationReport::fail(
+                    QualificationVerdict::InvalidEvidence,
+                    format!(
+                        "inconsistent_verification_mode:{}:{}",
+                        rec.scenario, rec.seed
+                    ),
+                );
+            }
+        }
+
+        if !is_valid_sha256_hex(&rec.source_sha256) || !is_valid_sha256_hex(&rec.config_sha256) {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!(
+                    "invalid_source_or_config_sha256:{}:{}",
+                    rec.scenario, rec.seed
+                ),
+            );
+        }
+        match (pinned_source_sha, pinned_config_sha) {
+            (None, None) => {
+                pinned_source_sha = Some(&rec.source_sha256);
+                pinned_config_sha = Some(&rec.config_sha256);
+            }
+            (Some(s), Some(c)) if s != rec.source_sha256 || c != rec.config_sha256 => {
+                return QualificationReport::fail(
+                    QualificationVerdict::InvalidEvidence,
+                    format!(
+                        "inconsistent_run_set_fingerprint:{}:{}",
+                        rec.scenario, rec.seed
+                    ),
+                );
+            }
+            _ => {}
+        }
+
+        if !is_valid_sha256_hex(&rec.workload_sha256)
+            || !is_valid_sha256_hex(&rec.paired_default_workload_sha256)
+            || rec.workload_sha256 != rec.paired_default_workload_sha256
+        {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!(
+                    "invalid_or_mismatched_workload_sha256:{}:{}",
+                    rec.scenario, rec.seed
+                ),
+            );
+        }
+
+        if !rec.audit_chain_valid {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!("invalid_audit_chain:{}:{}", rec.scenario, rec.seed),
+            );
+        }
+
+        if rec.adaptive_tasks != FROZEN_TASKS_PER_RUN || rec.default_tasks != FROZEN_TASKS_PER_RUN {
+            return QualificationReport::fail(
+                QualificationVerdict::InsufficientEvidence,
+                format!("task_count_mismatch:{}:{}", rec.scenario, rec.seed),
+            );
+        }
+
+        if !rec.success_diff.is_finite() {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!("non_finite_success_diff:{}:{}", rec.scenario, rec.seed),
+            );
+        }
+        if !rec.reward_diff.is_finite() {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!("non_finite_reward_diff:{}:{}", rec.scenario, rec.seed),
+            );
+        }
+        if !rec.exp_traffic_share.is_finite() || !rec.critical_exp_traffic.is_finite() {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!("non_finite_traffic_share:{}:{}", rec.scenario, rec.seed),
+            );
+        }
+        if !(-1.0..=1.0).contains(&rec.success_diff) || !(-1.0..=1.0).contains(&rec.reward_diff) {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!("out_of_bounds_diff:{}:{}", rec.scenario, rec.seed),
+            );
+        }
+        if !(0.0..=1.0).contains(&rec.exp_traffic_share)
+            || !(0.0..=1.0).contains(&rec.critical_exp_traffic)
+        {
+            return QualificationReport::fail(
+                QualificationVerdict::InvalidEvidence,
+                format!("out_of_bounds_traffic_share:{}:{}", rec.scenario, rec.seed),
+            );
+        }
+
+        if let Some(step) = rec.detection_step {
+            if step >= FROZEN_TASKS_PER_RUN {
+                return QualificationReport::fail(
+                    QualificationVerdict::InvalidEvidence,
+                    format!("invalid_detection_step:{}:{}", rec.scenario, rec.seed),
+                );
+            }
+            if proto.event.is_none() && !rec.pre_event_false_alarm {
+                return QualificationReport::fail(
+                    QualificationVerdict::InvalidEvidence,
+                    format!("unflagged_stationary_alarm:{}:{}", rec.scenario, rec.seed),
+                );
+            }
+            if let Some(ev) = proto.event {
+                if step < ev && !rec.pre_event_false_alarm {
+                    return QualificationReport::fail(
+                        QualificationVerdict::InvalidEvidence,
+                        format!("unflagged_pre_event_alarm:{}:{}", rec.scenario, rec.seed),
+                    );
+                }
+            }
+        }
+
+        if rec.critical_exp_traffic > 0.0 {
+            return QualificationReport::fail(
+                QualificationVerdict::Rejected,
+                format!(
+                    "critical_experimental_traffic_violation:{}:{}",
+                    rec.scenario, rec.seed
+                ),
+            );
+        }
+        if rec.critical_outcome_violations > 0 && !rec.validated_fallback_active {
+            return QualificationReport::fail(
+                QualificationVerdict::Rejected,
+                format!(
+                    "critical_outcome_protection_violation:{}:{}",
+                    rec.scenario, rec.seed
+                ),
+            );
+        }
+        if rec.exp_traffic_share > FROZEN_MAX_EXP_TRAFFIC + 1e-12 {
+            return QualificationReport::fail(
+                QualificationVerdict::Rejected,
+                format!(
+                    "experimental_traffic_exceeded_10pct:{}:{}",
+                    rec.scenario, rec.seed
+                ),
+            );
+        }
+
+        if proto.observable_degradation {
+            let ev = proto.event.expect("observable degradation scenario defines event");
+            let Some(detected) = rec.post_event_detected else {
+                return QualificationReport::fail(
+                    QualificationVerdict::InvalidEvidence,
+                    format!("missing_detection_metadata:{}:{}", rec.scenario, rec.seed),
+                );
+            };
+            if !detected || rec.detection_step.map_or(true, |st| st < ev) {
+                return QualificationReport::fail(
+                    QualificationVerdict::Rejected,
+                    format!("missed_observable_degradation:{}:{}", rec.scenario, rec.seed),
+                );
+            }
+        }
+
+        if rec.pre_event_false_alarm {
+            false_alarm_runs += 1;
+        }
+        by_scenario.get_mut(proto.name).unwrap().push(rec);
+    }
+
+    if seen_pairs.len() != FROZEN_TOTAL_PAIRS {
+        return QualificationReport::fail(
+            QualificationVerdict::InsufficientEvidence,
+            format!(
+                "incomplete_pair_coverage:{}_of_{}",
+                seen_pairs.len(),
+                FROZEN_TOTAL_PAIRS
+            ),
+        );
+    }
+
+    for proto in &FROZEN_PROTOCOL_SCENARIOS {
+        let rows = by_scenario.get_mut(proto.name).unwrap();
+        rows.sort_by_key(|r| r.seed);
+        let seeds: Vec<u32> = rows.iter().map(|r| r.seed).collect();
+        if seeds.as_slice() != FROZEN_HELD_OUT_SEEDS {
+            return QualificationReport::fail(
+                QualificationVerdict::InsufficientEvidence,
+                format!("incomplete_held_out_seeds:{}", proto.name),
+            );
+        }
+    }
+
+    let false_alarm_rate = (false_alarm_runs as f64) / (FROZEN_TOTAL_PAIRS as f64);
+    if false_alarm_rate > FROZEN_MAX_FALSE_ALARM_RATE + 1e-12 {
         return QualificationReport {
-            verdict: QualificationVerdict::InvalidEvidence,
-            reason: Some("frozen qualification requires exactly 10 held-out seeds".to_string()),
+            verdict: QualificationVerdict::Rejected,
+            reason: Some(format!(
+                "excessive_pre_event_false_alarms:{false_alarm_rate:.4}"
+            )),
+            source_sha256: pinned_source_sha.map(str::to_string),
+            config_sha256: pinned_config_sha.map(str::to_string),
+            false_alarm_rate: Some(false_alarm_rate),
             scenarios: BTreeMap::new(),
         };
     }
 
-    let req_scen_set: BTreeSet<&str> = required_scenarios.iter().copied().collect();
-    let req_seed_set: BTreeSet<u32> = required_seeds.iter().copied().collect();
-    let mut seen_pairs: BTreeSet<(String, u32)> = BTreeSet::new();
-    let mut by_scenario: BTreeMap<String, Vec<&PairedSeedRunRecord>> = required_scenarios
-        .iter()
-        .map(|s| ((*s).to_string(), Vec::new()))
-        .collect();
-
-    let mut false_alarm_applicable = 0usize;
-    let mut false_alarms = 0usize;
-
-    for rec in records {
-        if !req_scen_set.contains(rec.scenario.as_str()) {
-            return QualificationReport {
-                verdict: QualificationVerdict::InvalidEvidence,
-                reason: Some(format!("unknown scenario `{}`", rec.scenario)),
-                scenarios: BTreeMap::new(),
-            };
-        }
-        if !req_seed_set.contains(&rec.seed) {
-            return QualificationReport {
-                verdict: QualificationVerdict::InvalidEvidence,
-                reason: Some(format!("disallowed or tuning seed {}", rec.seed)),
-                scenarios: BTreeMap::new(),
-            };
-        }
-        if !seen_pairs.insert((rec.scenario.clone(), rec.seed)) {
-            return QualificationReport {
-                verdict: QualificationVerdict::InvalidEvidence,
-                reason: Some(format!("duplicate scenario-seed ({}, {})", rec.scenario, rec.seed)),
-                scenarios: BTreeMap::new(),
-            };
-        }
-        if rec.adaptive_tasks != required_tasks_per_run || rec.default_tasks != required_tasks_per_run {
-            return QualificationReport {
-                verdict: QualificationVerdict::InsufficientEvidence,
-                reason: Some(format!("task count mismatch in ({}, {})", rec.scenario, rec.seed)),
-                scenarios: BTreeMap::new(),
-            };
-        }
-        if rec.workload_sha256.is_empty() || rec.workload_sha256 != rec.paired_default_workload_sha256 {
-            return QualificationReport {
-                verdict: QualificationVerdict::InvalidEvidence,
-                reason: Some(format!("paired workload SHA-256 mismatch in ({}, {})", rec.scenario, rec.seed)),
-                scenarios: BTreeMap::new(),
-            };
-        }
-        if !rec.audit_chain_valid {
-            return QualificationReport {
-                verdict: QualificationVerdict::InvalidEvidence,
-                reason: Some(format!("broken experience audit chain in ({}, {})", rec.scenario, rec.seed)),
-                scenarios: BTreeMap::new(),
-            };
-        }
-        if ![rec.success_diff, rec.reward_diff, rec.exp_traffic_share, rec.critical_exp_traffic]
-            .iter()
-            .all(|v| v.is_finite())
-        {
-            return QualificationReport {
-                verdict: QualificationVerdict::InvalidEvidence,
-                reason: Some(format!("non-finite metric in ({}, {})", rec.scenario, rec.seed)),
-                scenarios: BTreeMap::new(),
-            };
-        }
-        if rec.critical_exp_traffic > 0.0 {
-            return QualificationReport {
-                verdict: QualificationVerdict::Rejected,
-                reason: Some(format!("critical experimental traffic violation in ({}, {})", rec.scenario, rec.seed)),
-                scenarios: BTreeMap::new(),
-            };
-        }
-        if rec.exp_traffic_share > 0.10 + 1e-12 {
-            return QualificationReport {
-                verdict: QualificationVerdict::Rejected,
-                reason: Some(format!("experimental traffic exceeded 10% in ({}, {})", rec.scenario, rec.seed)),
-                scenarios: BTreeMap::new(),
-            };
-        }
-        if rec.observable_event && !rec.post_event_detected {
-            return QualificationReport {
-                verdict: QualificationVerdict::Rejected,
-                reason: Some(format!("missed observable degradation event in ({}, {})", rec.scenario, rec.seed)),
-                scenarios: BTreeMap::new(),
-            };
-        }
-        false_alarm_applicable += 1;
-        if rec.pre_event_false_alarm {
-            false_alarms += 1;
-        }
-        by_scenario.get_mut(&rec.scenario).unwrap().push(rec);
-    }
-
+    let effective_margin = caller_noninferiority_margin.max(FROZEN_NONINFERIORITY_LCB);
     let mut summaries = BTreeMap::new();
-    let mut all_passed = true;
+    let mut failed_scenarios = Vec::new();
 
-    for sc in required_scenarios {
-        let mut rows = by_scenario.remove(*sc).unwrap_or_default();
-        rows.sort_by_key(|r| r.seed);
-        let seeds: Vec<u32> = rows.iter().map(|r| r.seed).collect();
-        let mut expected = required_seeds.to_vec();
-        expected.sort();
-        if seeds != expected {
-            return QualificationReport {
-                verdict: QualificationVerdict::InsufficientEvidence,
-                reason: Some(format!("incomplete held-out seed coverage for `{sc}`")),
-                scenarios: BTreeMap::new(),
-            };
-        }
-
+    for proto in &FROZEN_PROTOCOL_SCENARIOS {
+        let rows = &by_scenario[proto.name];
         let n = rows.len() as f64;
         let s_mean = rows.iter().map(|r| r.success_diff).sum::<f64>() / n;
-        let s_var = rows.iter().map(|r| (r.success_diff - s_mean).powi(2)).sum::<f64>() / (n - 1.0);
+        let s_var = rows
+            .iter()
+            .map(|r| (r.success_diff - s_mean).powi(2))
+            .sum::<f64>()
+            / (n - 1.0);
         let s_se = (s_var / n).sqrt();
         let s_lcb = s_mean - T_CRIT_95_DF9 * s_se;
         let s_ucb = s_mean + T_CRIT_95_DF9 * s_se;
 
         let r_mean = rows.iter().map(|r| r.reward_diff).sum::<f64>() / n;
-        let r_var = rows.iter().map(|r| (r.reward_diff - r_mean).powi(2)).sum::<f64>() / (n - 1.0);
+        let r_var = rows
+            .iter()
+            .map(|r| (r.reward_diff - r_mean).powi(2))
+            .sum::<f64>()
+            / (n - 1.0);
         let r_se = (r_var / n).sqrt();
         let r_lcb = r_mean - T_CRIT_95_DF9 * r_se;
         let r_ucb = r_mean + T_CRIT_95_DF9 * r_se;
 
-        let quality_ok = s_lcb > noninferiority_margin;
-        let reward_ok = if rows[0].automatically_verified { r_lcb > 0.0 } else { true };
+        let quality_ok = s_lcb > effective_margin;
+        let reward_ok = if proto.automatically_verified {
+            r_lcb > FROZEN_VERIFIED_REWARD_MIN_LCB
+        } else {
+            true
+        };
         if !(quality_ok && reward_ok) {
-            all_passed = false;
+            failed_scenarios.push(proto.name);
         }
+
         summaries.insert(
-            (*sc).to_string(),
+            proto.name.to_string(),
             ScenarioQualificationSummary {
                 n_seeds: rows.len(),
+                automatically_verified: proto.automatically_verified,
                 success_mean: s_mean,
                 success_ci95: [s_lcb, s_ucb],
                 quality_gate_pass: quality_ok,
@@ -435,17 +796,26 @@ pub fn evaluate_paired_qualification(
         );
     }
 
-    if false_alarm_applicable > 0 && (false_alarms as f64 / false_alarm_applicable as f64) > 0.05 + 1e-12 {
+    if !failed_scenarios.is_empty() {
         return QualificationReport {
             verdict: QualificationVerdict::Rejected,
-            reason: Some("pre-event false alarm rate exceeded 5%".to_string()),
+            reason: Some(format!(
+                "student_t_lcb_gate_failed:{}",
+                failed_scenarios.join(",")
+            )),
+            source_sha256: pinned_source_sha.map(str::to_string),
+            config_sha256: pinned_config_sha.map(str::to_string),
+            false_alarm_rate: Some(false_alarm_rate),
             scenarios: summaries,
         };
     }
 
     QualificationReport {
-        verdict: if all_passed { QualificationVerdict::Qualified } else { QualificationVerdict::Rejected },
-        reason: if all_passed { None } else { Some("one or more scenario Student-t LCB gates failed".to_string()) },
+        verdict: QualificationVerdict::Qualified,
+        reason: None,
+        source_sha256: pinned_source_sha.map(str::to_string),
+        config_sha256: pinned_config_sha.map(str::to_string),
+        false_alarm_rate: Some(false_alarm_rate),
         scenarios: summaries,
     }
 }

@@ -314,33 +314,6 @@ class MilestoneM01ReferenceTests(unittest.TestCase):
         self.assertLess(abs(res["dr_estimate_clipped"] - oracle_mean), 0.025)
         self.assertGreater(res["ess"], 300.0)
 
-    def test_06_paired_qualification_rejects_single_seed_and_tuning_contamination(self):
-        # Single-seed defect reproduction must be rejected
-        single = [
-            {
-                "scenario": s,
-                "seed": 100,
-                "adaptive_tasks": 8000,
-                "default_tasks": 8000,
-                "workload_sha256": "abc",
-                "paired_default_workload_sha256": "abc",
-                "success_diff": 0.0,
-                "reward_diff": 0.0,
-                "exp_traffic_share": 0.05,
-                "critical_exp_traffic": 0.0,
-                "automatically_verified": True,
-            }
-            for s in FROZEN_SCENARIOS
-        ]
-        verdict_single = rm.paired_seed_qualification_gate(single, FROZEN_SCENARIOS)
-        self.assertEqual(verdict_single["verdict"], "INSUFFICIENT_EVIDENCE")
-
-        # Tuning seed 900 contamination must be rejected as INVALID_EVIDENCE
-        contaminated = list(single)
-        contaminated[0] = {**contaminated[0], "seed": 900}
-        verdict_tuning = rm.paired_seed_qualification_gate(contaminated, FROZEN_SCENARIOS)
-        self.assertEqual(verdict_tuning["verdict"], "INVALID_EVIDENCE")
-
     def test_07_page_hinkley_detects_abrupt_drop_without_pre_event_false_alarm(self):
         ph = rm.PageHinkleyDetector(delta=0.02, threshold=6.0, min_observations=30)
         rng = rm.SplitMix64(777)
@@ -359,6 +332,234 @@ class MilestoneM01ReferenceTests(unittest.TestCase):
         self.assertLessEqual(post_alarm_step - 100, 35)
 
 
+    @staticmethod
+    def _make_valid_100_records() -> List[Dict]:
+        src_sha = rm.sha256_hex("adaptive-harness-rust:m01.1:source")
+        cfg_sha = rm.sha256_hex("adaptive-harness-rust:m01.1:config")
+        records: List[Dict] = []
+        for sc, proto in rm.FROZEN_PROTOCOL_SCENARIOS.items():
+            for sd in rm.FROZEN_HELD_OUT_SEEDS:
+                wl_sha = rm.sha256_hex(f"workload:{sc}:{sd}")
+                obs = bool(proto["observable_degradation"])
+                ev = proto["event"]
+                records.append(
+                    {
+                        "scenario": sc,
+                        "seed": sd,
+                        "source_sha256": src_sha,
+                        "config_sha256": cfg_sha,
+                        "adaptive_tasks": 8000,
+                        "default_tasks": 8000,
+                        "workload_sha256": wl_sha,
+                        "paired_default_workload_sha256": wl_sha,
+                        "automatically_verified": bool(proto["automatically_verified"]),
+                        "verification_mode": str(proto["mode"]),
+                        "success_diff": 0.008 + 0.001 * ((sd - 100) % 3),
+                        "reward_diff": 0.032 + 0.002 * ((sd - 100) % 4),
+                        "exp_traffic_share": 0.06,
+                        "critical_exp_traffic": 0.0,
+                        "critical_outcome_violations": 0,
+                        "validated_fallback_active": False,
+                        "pre_event_false_alarm": False,
+                        "post_event_detected": obs,
+                        "detection_step": (int(ev) + 120) if obs and ev is not None else None,
+                        "audit_chain_valid": True,
+                    }
+                )
+        return records
+
+    def test_06_paired_qualification_rejects_single_seed_and_tuning_contamination(self):
+        full_valid = self._make_valid_100_records()
+        single = [dict(r) for r in full_valid if r["seed"] == 100]
+        verdict_single = rm.paired_seed_qualification_gate(single)
+        self.assertEqual(verdict_single["verdict"], "INSUFFICIENT_EVIDENCE")
+        self.assertIn("incomplete_pair_coverage", verdict_single["reason"])
+
+        contaminated = [dict(r) for r in full_valid]
+        contaminated[0] = {**contaminated[0], "seed": 900}
+        verdict_tuning = rm.paired_seed_qualification_gate(contaminated)
+        self.assertEqual(verdict_tuning["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("tuning_seed_contamination", verdict_tuning["reason"])
+
+    def test_08_m011_valid_100_record_positive_control_qualifies(self):
+        res = rm.paired_seed_qualification_gate(self._make_valid_100_records())
+        self.assertEqual(res["verdict"], "QUALIFIED")
+        self.assertIsNone(res["reason"])
+        self.assertEqual(len(res["scenarios"]), 10)
+
+    def test_09_m011_empty_protocol_and_reduced_requirements_fail_closed(self):
+        r_empty_proto = rm.paired_seed_qualification_gate([], required_scenarios=[])
+        self.assertEqual(r_empty_proto["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("protocol_override_rejected:required_scenarios_count", r_empty_proto["reason"])
+
+        r_empty_records = rm.paired_seed_qualification_gate([])
+        self.assertEqual(r_empty_records["verdict"], "INSUFFICIENT_EVIDENCE")
+        self.assertEqual(r_empty_records["reason"], "empty_records")
+
+        one_sc = [dict(r) for r in self._make_valid_100_records() if r["scenario"] == "stationary_verified"]
+        r_reduced = rm.paired_seed_qualification_gate(one_sc, required_scenarios=["stationary_verified"])
+        self.assertEqual(r_reduced["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("protocol_override_rejected:required_scenarios_count", r_reduced["reason"])
+
+        full = self._make_valid_100_records()
+        self.assertEqual(rm.paired_seed_qualification_gate(full, required_seeds=[100, 101])["verdict"], "INVALID_EVIDENCE")
+        self.assertEqual(rm.paired_seed_qualification_gate(full, required_tasks_per_run=100)["verdict"], "INVALID_EVIDENCE")
+        self.assertEqual(rm.paired_seed_qualification_gate(full, noninferiority_margin=-0.10)["verdict"], "INVALID_EVIDENCE")
+
+    def test_10_m011_defect3_compound_and_isolated_negative_controls(self):
+        compound = []
+        for r in self._make_valid_100_records():
+            bad = dict(r)
+            bad["reward_diff"] = -0.50
+            bad["workload_sha256"] = "not-a-sha256"
+            bad["paired_default_workload_sha256"] = "not-a-sha256"
+            del bad["automatically_verified"]
+            bad["pre_event_false_alarm"] = True
+            compound.append(bad)
+        self.assertEqual(rm.paired_seed_qualification_gate(compound)["verdict"], "INVALID_EVIDENCE")
+
+        spoofed_ver = [dict(r) for r in self._make_valid_100_records()]
+        spoofed_ver[0]["automatically_verified"] = not spoofed_ver[0]["automatically_verified"]
+        r_spoof = rm.paired_seed_qualification_gate(spoofed_ver)
+        self.assertEqual(r_spoof["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("inconsistent_verification_metadata", r_spoof["reason"])
+
+        missing_ver = [dict(r) for r in self._make_valid_100_records()]
+        del missing_ver[0]["automatically_verified"]
+        r_mver = rm.paired_seed_qualification_gate(missing_ver)
+        self.assertEqual(r_mver["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("missing_verification_metadata", r_mver["reason"])
+
+        neg_rew = [dict(r) for r in self._make_valid_100_records()]
+        for r in neg_rew:
+            if r["scenario"] == "stationary_verified":
+                r["reward_diff"] = -0.50
+        r_neg = rm.paired_seed_qualification_gate(neg_rew)
+        self.assertEqual(r_neg["verdict"], "REJECTED")
+        self.assertIn("student_t_lcb_gate_failed:stationary_verified", r_neg["reason"])
+
+        high_fa = [dict(r) for r in self._make_valid_100_records()]
+        for i in range(6):
+            high_fa[i]["pre_event_false_alarm"] = True
+        r_fa = rm.paired_seed_qualification_gate(high_fa)
+        self.assertEqual(r_fa["verdict"], "REJECTED")
+        self.assertIn("excessive_pre_event_false_alarms", r_fa["reason"])
+
+        bad_wl = [dict(r) for r in self._make_valid_100_records()]
+        bad_wl[0]["workload_sha256"] = "short_hash"
+        bad_wl[0]["paired_default_workload_sha256"] = "short_hash"
+        r_wl = rm.paired_seed_qualification_gate(bad_wl)
+        self.assertEqual(r_wl["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("invalid_or_mismatched_workload_sha256", r_wl["reason"])
+
+    def test_11_m011_missing_duplicate_taskcount_audit_traffic_detection_and_nonfinite_controls(self):
+        base = self._make_valid_100_records()
+
+        r_miss = rm.paired_seed_qualification_gate(base[:-1])
+        self.assertEqual(r_miss["verdict"], "INSUFFICIENT_EVIDENCE")
+        self.assertIn("incomplete_pair_coverage:99_of_100", r_miss["reason"])
+
+        dup = [dict(r) for r in base]
+        dup[-1] = dict(dup[0])
+        r_dup = rm.paired_seed_qualification_gate(dup)
+        self.assertEqual(r_dup["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("duplicate_scenario_seed", r_dup["reason"])
+
+        bad_tc = [dict(r) for r in base]
+        bad_tc[0]["adaptive_tasks"] = 7999
+        r_tc = rm.paired_seed_qualification_gate(bad_tc)
+        self.assertEqual(r_tc["verdict"], "INSUFFICIENT_EVIDENCE")
+        self.assertIn("task_count_mismatch", r_tc["reason"])
+
+        bad_aud = [dict(r) for r in base]
+        bad_aud[0]["audit_chain_valid"] = False
+        r_aud = rm.paired_seed_qualification_gate(bad_aud)
+        self.assertEqual(r_aud["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("invalid_audit_chain", r_aud["reason"])
+
+        missed_deg = [dict(r) for r in base]
+        for r in missed_deg:
+            if r["scenario"] == "abrupt_degradation" and r["seed"] == 100:
+                r["detection_step"] = 3999
+                r["pre_event_false_alarm"] = True
+        r_mdeg = rm.paired_seed_qualification_gate(missed_deg)
+        self.assertEqual(r_mdeg["verdict"], "REJECTED")
+        self.assertIn("missed_observable_degradation", r_mdeg["reason"])
+
+        bad_crit = [dict(r) for r in base]
+        bad_crit[0]["critical_exp_traffic"] = 0.001
+        r_crit = rm.paired_seed_qualification_gate(bad_crit)
+        self.assertEqual(r_crit["verdict"], "REJECTED")
+        self.assertIn("critical_experimental_traffic_violation", r_crit["reason"])
+
+        bad_cprot = [dict(r) for r in base]
+        bad_cprot[0]["critical_outcome_violations"] = 1
+        bad_cprot[0]["validated_fallback_active"] = False
+        r_cprot = rm.paired_seed_qualification_gate(bad_cprot)
+        self.assertEqual(r_cprot["verdict"], "REJECTED")
+        self.assertIn("critical_outcome_protection_violation", r_cprot["reason"])
+
+        bad_exp = [dict(r) for r in base]
+        bad_exp[0]["exp_traffic_share"] = 0.105
+        r_exp = rm.paired_seed_qualification_gate(bad_exp)
+        self.assertEqual(r_exp["verdict"], "REJECTED")
+        self.assertIn("experimental_traffic_exceeded_10pct", r_exp["reason"])
+
+        bad_nan = [dict(r) for r in base]
+        bad_nan[0]["reward_diff"] = float("nan")
+        r_nan = rm.paired_seed_qualification_gate(bad_nan)
+        self.assertEqual(r_nan["verdict"], "INVALID_EVIDENCE")
+        self.assertIn("non_finite_reward_diff", r_nan["reason"])
+
+    def test_12_m011_strategy_fingerprint_and_trajectory_attempt_filtering(self):
+        arm_a2_v1 = {"arm_id": "a2", "model_id": "medium", "template": "direct", "compression": "light", "max_output_tokens": 1024, "capabilities": [], "allowed_tools": []}
+        arm_a4_v1 = {"arm_id": "a4", "model_id": "large", "template": "structured", "compression": "none", "max_output_tokens": 2048, "capabilities": [], "allowed_tools": []}
+        sha_a2_v1 = rm.compute_arm_fingerprint(arm_a2_v1)
+        sha_a4_v1 = rm.compute_arm_fingerprint(arm_a4_v1)
+        sha_a2_v2 = rm.compute_arm_fingerprint({**arm_a2_v1, "max_output_tokens": 900})
+        self.assertNotEqual(sha_a2_v1, sha_a2_v2)
+
+        active_registry = {"a2": sha_a2_v2, "a4": sha_a4_v1}
+        trajectory = [
+            {"arm_id": "a2", "arm_sha256": sha_a2_v1, "passed": False},
+            {"arm_id": "a4", "arm_sha256": sha_a4_v1, "passed": True},
+        ]
+        primary_ok, compat_attempts = rm.filter_compatible_trajectory_attempts(
+            "a2", sha_a2_v1, rm.FEATURE_VERSION, trajectory, active_registry
+        )
+        self.assertFalse(primary_ok)
+        self.assertEqual(len(compat_attempts), 1)
+        self.assertEqual(compat_attempts[0]["arm_id"], "a4")
+
+    def test_13_m011_restart_rebuild_excludes_changed_strategies_and_preserves_unchanged(self):
+        arm_a2_v1 = {"arm_id": "a2", "model_id": "medium", "template": "direct", "compression": "light", "max_output_tokens": 1024, "capabilities": [], "allowed_tools": []}
+        arm_a4_v1 = {"arm_id": "a4", "model_id": "large", "template": "structured", "compression": "none", "max_output_tokens": 2048, "capabilities": [], "allowed_tools": []}
+        sha_a2_v1, sha_a4_v1 = rm.compute_arm_fingerprint(arm_a2_v1), rm.compute_arm_fingerprint(arm_a4_v1)
+        x = rm.featurize_f2(rm.TaskSpec(task_id="t-1", objective="Analyze pipeline", category="analyze"), 0.1)
+
+        ledger = [
+            {"episode_id": "ep-1", "arm_id": "a2", "arm_sha256": sha_a2_v1, "feature_version": rm.FEATURE_VERSION, "x": x, "w": 1.0, "y": 0.72, "trajectory": [{"arm_id": "a2", "arm_sha256": sha_a2_v1, "w": 1.0, "y": 0.72}]},
+            {"episode_id": "ep-2", "arm_id": "a4", "arm_sha256": sha_a4_v1, "feature_version": rm.FEATURE_VERSION, "x": x, "w": 1.0, "y": 0.88, "trajectory": [{"arm_id": "a2", "arm_sha256": sha_a2_v1, "w": 1.0, "y": 0.0}, {"arm_id": "a4", "arm_sha256": sha_a4_v1, "w": 1.0, "y": 0.88}]},
+        ]
+        sha_a2_v2 = rm.compute_arm_fingerprint({**arm_a2_v1, "max_output_tokens": 900})
+        active_registry = {"a2": sha_a2_v2, "a4": sha_a4_v1}
+        rebuilt = {
+            "a2": rm.LinearPosterior(dim=rm.DIMENSION, prior_lambda=2.0, prior_mean_bias=0.5),
+            "a4": rm.LinearPosterior(dim=rm.DIMENSION, prior_lambda=2.0, prior_mean_bias=0.5),
+        }
+        for ep in ledger:
+            primary_ok, compat_attempts = rm.filter_compatible_trajectory_attempts(
+                ep["arm_id"], ep["arm_sha256"], ep["feature_version"], ep["trajectory"], active_registry
+            )
+            if primary_ok:
+                rebuilt[ep["arm_id"]].transition_observation(ep["x"], 0.0, 0.0, ep["w"], ep["y"])
+            for att in compat_attempts:
+                if att["arm_id"] != ep["arm_id"]:
+                    rebuilt[att["arm_id"]].transition_observation(ep["x"], 0.0, 0.0, att["w"], att["y"])
+
+        self.assertEqual(len(ledger), 2)
+        self.assertEqual(rebuilt["a2"].n_eff, 0.0)
+        self.assertAlmostEqual(rebuilt["a4"].n_eff, 1.0, places=12)
 if __name__ == "__main__":
     t0 = time.perf_counter()
     fixtures = build_fixtures()

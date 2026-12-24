@@ -1,3 +1,5 @@
+> Historical M01 record. See [README.md](README.md) and CHECKPOINT.json for M01.1 status.
+
 # TEST_RESULTS.md — Milestone M01
 
 ## 1. Executed Python Reference Verification (Measured Live in Container)

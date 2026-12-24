@@ -1,3 +1,5 @@
+> Historical M01 record. See [README.md](README.md) and CHECKPOINT.json for M01.1 status.
+
 # SOURCE_INVENTORY.md — Milestone M01
 
 Base Revision: `greenfield-m01` (protocol crosswalk pinned to `cae1890096f4c3864f87af162353224c6b8f7d59`)

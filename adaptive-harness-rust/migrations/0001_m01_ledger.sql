@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS policy_snapshots (
 
 CREATE TABLE IF NOT EXISTS posteriors (
     arm_id TEXT PRIMARY KEY,
+    arm_sha256 TEXT NOT NULL DEFAULT '',
     dim INTEGER NOT NULL CHECK (dim >= 1),
     prior_lambda REAL NOT NULL CHECK (prior_lambda > 0.0),
     prior_mean_bias REAL NOT NULL,
@@ -31,6 +32,7 @@ CREATE TABLE IF NOT EXISTS episodes (
     purpose TEXT NOT NULL CHECK (purpose IN ('policy', 'protected', 'exploration', 'canary', 'static')),
     policy_version INTEGER NOT NULL,
     arm_id TEXT NOT NULL,
+    arm_sha256 TEXT NOT NULL,
     eligible_json TEXT NOT NULL,
     features_json TEXT NOT NULL,
     feature_version TEXT NOT NULL,
@@ -43,7 +45,8 @@ CREATE TABLE IF NOT EXISTS episodes (
     applied_reward REAL NOT NULL CHECK (applied_reward >= 0.0 AND applied_reward <= 1.0),
     observed_reward REAL,
     quality_signal TEXT NOT NULL CHECK (quality_signal IN ('semantic', 'structural', 'none')),
-    metrics_json TEXT NOT NULL
+    metrics_json TEXT NOT NULL,
+    trajectory_json TEXT NOT NULL DEFAULT '[]'
 );
 
 CREATE TABLE IF NOT EXISTS feedback_events (
